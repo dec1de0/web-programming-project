@@ -10,6 +10,7 @@ from sqlalchemy import (
     String,
     Text,
     Uuid,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -22,12 +23,35 @@ class Base(DeclarativeBase):
     pass
 
 
+class User(Base):
+    __tablename__ = "users"
+    __table_args__ = (
+        UniqueConstraint("username", name="uq_users_username"),
+        CheckConstraint(
+            "username = lower(username) AND username ~ '^[a-z0-9_.-]{3,50}$'",
+            name="ck_user_username",
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    username: Mapped[str] = mapped_column(String(50))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    projects: Mapped[list["Project"]] = relationship(
+        back_populates="owner", passive_deletes="all"
+    )
+
+
 class Project(Base):
     __tablename__ = "projects"
     __table_args__ = (
         CheckConstraint("length(trim(name)) > 0", name="ck_project_name"),
     )
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    owner_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", name="fk_projects_owner_id", ondelete="RESTRICT"),
+        index=True,
+    )
+    owner: Mapped[User | None] = relationship(back_populates="projects")
     name: Mapped[str] = mapped_column(String(100))
     name_key: Mapped[str] = mapped_column(String(300), unique=True)
     description: Mapped[str] = mapped_column(String(2000), default="")

@@ -8,8 +8,10 @@ from app.schemas.findings import FindingList, FindingRead, FindingUpdate
 from app.services.audits import PENALTY, get_audit
 
 
-def list_findings(session: Session, audit_id: UUID, severity, status, offset, limit):
-    get_audit(session, audit_id)
+def list_findings(
+    session: Session, audit_id: UUID, severity, status, offset, limit, *, user_id: UUID
+):
+    get_audit(session, audit_id, user_id=user_id)
     query = select(Finding).where(Finding.audit_id == audit_id)
     if severity:
         query = query.where(Finding.severity == severity)
@@ -28,9 +30,14 @@ def list_findings(session: Session, audit_id: UUID, severity, status, offset, li
 
 
 def update_finding(
-    session: Session, audit_id: UUID, finding_id: UUID, data: FindingUpdate
+    session: Session,
+    audit_id: UUID,
+    finding_id: UUID,
+    data: FindingUpdate,
+    *,
+    user_id: UUID
 ):
-    get_audit(session, audit_id)
+    get_audit(session, audit_id, user_id=user_id)
     finding = session.scalar(
         select(Finding)
         .where(Finding.id == finding_id, Finding.audit_id == audit_id)
@@ -52,8 +59,8 @@ def update_finding(
     return finding
 
 
-def get_report(session: Session, audit_id: UUID):
-    audit = get_audit(session, audit_id)
+def get_report(session: Session, audit_id: UUID, *, user_id: UUID):
+    audit = get_audit(session, audit_id, user_id=user_id)
     findings = session.scalars(
         select(Finding).where(Finding.audit_id == audit_id)
     ).all()

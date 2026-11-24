@@ -2,7 +2,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from app.errors import ResourceNotFound
-from app.models import Audit, Finding
+from app.models import Audit, Finding, Project
 from app.schemas.audits import AuditList, AuditRead, CodeAuditCreate
 from app.services.analyzers import Issue, analyze_code, analyze_design
 from app.services.projects import get_project
@@ -14,16 +14,20 @@ def score(issues: list[Issue]) -> int:
     return max(0, 100 - sum(PENALTY[issue[3]] for issue in issues))
 
 
-def get_audit(session: Session, audit_id: UUID):
-    audit = session.get(Audit, audit_id)
+def get_audit(session: Session, audit_id: UUID, *, user_id: UUID):
+    audit = session.scalar(
+        select(Audit)
+        .join(Project)
+        .where(Audit.id == audit_id, Project.owner_id == user_id)
+    )
     if audit is None:
         raise ResourceNotFound("Audit not found", code="audit_not_found")
     return audit
 
 
-def create_audit(session: Session, project_id: UUID, data):
+def create_audit(session: Session, project_id: UUID, data, *, user_id: UUID):
     # Serialize creation with deletion of the parent project.
-    get_project(session, project_id, lock=True)
+    get_project(session, project_id, user_id=user_id, lock=True)
     issues = (
         analyze_code(data)
         if isinstance(data, CodeAuditCreate)
@@ -44,8 +48,10 @@ def create_audit(session: Session, project_id: UUID, data):
     return audit
 
 
-def list_audits(session: Session, project_id: UUID, kind, offset, limit):
-    get_project(session, project_id)
+def list_audits(
+    session: Session, project_id: UUID, kind, offset, limit, *, user_id: UUID
+):
+    get_project(session, project_id, user_id=user_id)
     query = select(Audit).where(Audit.project_id == project_id)
     if kind:
         query = query.where(Audit.kind == kind)
