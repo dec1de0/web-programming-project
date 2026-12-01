@@ -6,6 +6,7 @@ from app.models import Finding
 from app.schemas.audits import ReportRead
 from app.schemas.findings import FindingList, FindingRead, FindingUpdate
 from app.services.audits import PENALTY, get_audit
+from app.schemas.ai import CATEGORIES
 
 
 def list_findings(
@@ -72,5 +73,21 @@ def get_report(session: Session, audit_id: UUID, *, user_id: UUID):
         current_score=max(0, 100 - sum(PENALTY[f.severity] for f in opened)),
         open_count=len(opened),
         resolved_count=len(findings) - len(opened),
+        category_scores={
+            category: max(
+                0,
+                100
+                - sum(PENALTY[f.severity] for f in opened if f.category == category),
+            )
+            for category in (
+                CATEGORIES[audit.kind]
+                if audit.analyzer == "deepseek"
+                else (
+                    ("code_quality", "security")
+                    if audit.kind == "code"
+                    else ("accessibility",)
+                )
+            )
+        },
         score_rule="100 minus 5/10/20/30 points per low/medium/high/critical finding",
     )

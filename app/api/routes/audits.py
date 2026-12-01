@@ -12,7 +12,8 @@ from app.schemas.audits import (
     ReportRead,
 )
 from app.schemas.common import ErrorResponse
-from app.services import audits, findings
+from app.schemas.ai import AIAuditCreate
+from app.services import ai, audits, findings
 
 router = APIRouter(
     tags=["Audits"],
@@ -57,3 +58,24 @@ def get_audit(audit_id: UUID, session: DBSession, user: CurrentUser) -> AuditRea
 @router.get("/audits/{audit_id}/report", response_model=ReportRead)
 def get_report(audit_id: UUID, session: DBSession, user: CurrentUser) -> ReportRead:
     return findings.get_report(session, audit_id, user_id=user.id)
+
+
+@router.post(
+    "/projects/{project_id}/ai-audits",
+    response_model=AuditRead,
+    status_code=201,
+    responses={
+        429: {"model": ErrorResponse},
+        502: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
+def create_ai_audit(
+    project_id: UUID, data: AIAuditCreate, session: DBSession, user: CurrentUser
+):
+    return ai.create_ai_audit(session, project_id, data, user_id=user.id)
+
+
+@router.get("/capabilities", tags=["Configuration"])
+def get_capabilities():
+    return ai.capabilities()

@@ -67,6 +67,7 @@ class Project(Base):
 class Audit(Base):
     __tablename__ = "audits"
     __table_args__ = (
+        CheckConstraint("analyzer IN ('rules', 'deepseek')", name="ck_audit_analyzer"),
         CheckConstraint("kind IN ('code', 'design')", name="ck_audit_kind"),
         CheckConstraint("initial_score BETWEEN 0 AND 100", name="ck_audit_score"),
     )
@@ -75,6 +76,10 @@ class Audit(Base):
         ForeignKey("projects.id", ondelete="CASCADE"), index=True
     )
     kind: Mapped[str] = mapped_column(String(10))
+    analyzer: Mapped[str] = mapped_column(String(20), default="rules")
+    model: Mapped[str] = mapped_column(String(100), default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    input_label: Mapped[str] = mapped_column(String(150), default="")
     rules_version: Mapped[str] = mapped_column(String(20), default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     initial_score: Mapped[int] = mapped_column(Integer)
@@ -87,6 +92,10 @@ class Audit(Base):
 class Finding(Base):
     __tablename__ = "findings"
     __table_args__ = (
+        CheckConstraint(
+            "category IN ('code_quality','security','performance','best_practices','visual_design','usability','accessibility')",
+            name="ck_finding_category",
+        ),
         CheckConstraint(
             "severity IN ('low', 'medium', 'high', 'critical')",
             name="ck_finding_severity",
@@ -101,6 +110,7 @@ class Finding(Base):
     audit_id: Mapped[UUID] = mapped_column(
         ForeignKey("audits.id", ondelete="CASCADE"), index=True
     )
+    category: Mapped[str] = mapped_column(String(30), default="best_practices")
     rule_id: Mapped[str] = mapped_column(String(100))
     description: Mapped[str] = mapped_column(Text)
     recommendation: Mapped[str] = mapped_column(Text)

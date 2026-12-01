@@ -1,18 +1,24 @@
-# BitRate API
+# BitRate
 
-BitRate is a small REST API for checking Python code and basic UI design details. You can create projects, run audits, review findings, and see a score report. It is a student project built with Python, FastAPI, Pydantic, PostgreSQL, SQLAlchemy, Alembic and JWT.
+BitRate is a full-stack code and design review workspace built with Python, FastAPI, Pydantic, PostgreSQL, SQLAlchemy, Alembic, JWT and a responsive HTML/CSS/JavaScript frontend. Create projects, run independent code/design audits, resolve findings and keep your review history.
 
-The checks use simple rules. The API **does not run submitted Python code**. For design audits, it checks the element details you send in the request.
+Choose **DeepSeek AI** for source-code and screenshot/HTML/CSS reviews, or **basic checks** for Python and UI element specifications. Submitted code is inspected, **never executed**. AI is optional and requires a server-side API key.
+
+## Application link
+
+Local MVP: <http://127.0.0.1:8002/>. **Public deployment pending**: Vercel and a cloud PostgreSQL database must be connected. A public application URL will be added here after successful deployment and verification; localhost is not the submission URL.
+
+See [deployment steps](docs/deployment.md) and [Assignment 8 file explanations](docs/mvp-changes.md).
 
 ## What is this project for?
 
 BitRate helps you find simple problems in code or UI elements and track which problems you have fixed. For example, it can find an `eval()` call in Python code or a button without a label. It creates a finding for each problem and shows a score in a report.
 
-This project is a **backend API**, so you use it through Swagger UI at `/docs`. It does not use AI or scan a website from a URL. Data is persisted in PostgreSQL. Its main purpose is to demonstrate a complete REST API with connected resources and useful business rules.
+Use the web application at `/` or the API documentation at `/docs`. Reports are persisted in PostgreSQL and isolated by resource ownership. BitRate analyzes supplied material; it does not crawl live URLs or clone Git repositories.
 
 ## Run the project
 
-You need Python 3.10 or newer. Run these commands from the project folder.
+Use Python 3.12 for deployment (declared in `.python-version`). The local environment was also tested on Python 3.14. Run these commands from the project folder.
 
 **Windows PowerShell**
 
@@ -80,7 +86,36 @@ For a later schema change: `python -m alembic revision --autogenerate -m "descri
 review the generated migration, then apply it with `upgrade head`.
 `downgrade base` drops all application tables: use it only on a disposable database.
 
-Open <http://127.0.0.1:8000/docs> to use Swagger UI. You can also open <http://127.0.0.1:8000/health> to check that the server is running.
+Open <http://127.0.0.1:8000/> for the frontend, or <http://127.0.0.1:8000/docs> for Swagger UI. You can also open <http://127.0.0.1:8000/health> to check that the server is running.
+
+## Optional DeepSeek configuration
+
+Set these variables in the ignored `.env` (and separately in Vercel for deployment):
+
+```dotenv
+DEEPSEEK_API_KEY=your_key_here
+DEEPSEEK_MODEL=deepseek-flash
+DEEPSEEK_VISION_MODEL=deepseek-flash
+```
+
+Restart the backend after editing `.env`. Never put provider keys in frontend JavaScript or commit them.
+Without a key, the UI clearly disables AI and offers real basic checks. There is no fabricated AI fallback.
+AI input: up to 40,000 source characters; screenshot PNG/JPEG/WebP up to 2 MiB / 16 MP / 8192 px per side.
+A review sends submitted source, image and context to DeepSeek. BitRate stores only the validated report,
+model provenance and findings, not the original source or screenshot. Provider data handling is separate.
+
+## Browser workflow
+
+1. `/` — landing page based on the supplied visual prototype.
+2. `/register` and `/login` — create an account and sign in.
+3. `/audit/new` — choose code or design, a project, review type and input.
+4. `/analyzing` — real pending request; no invented percentages or scan telemetry.
+5. `/reports/{id}` — scores, summary, filtered findings, resolve/reopen, private link and JSON export.
+6. `/projects` and `/projects/{id}` — search, create, edit/delete projects and inspect audit history.
+
+The four prototype screens are separate navigable pages. Authentication and project management are supporting pages.
+JWT lives in `sessionStorage` for this tab; refresh preserves login, sign-out clears it. Protected requests
+attach the Bearer header. Expired/missing tokens redirect to login; the server independently enforces ownership.
 
 ## How it works
 
@@ -127,7 +162,8 @@ All project, audit, and finding endpoints below start with `/api/v1` and require
 | GET | `/projects/{project_id}` | Get one project |
 | PATCH | `/projects/{project_id}` | Change a project's name or description |
 | DELETE | `/projects/{project_id}` | Delete a project and its related data |
-| POST | `/projects/{project_id}/audits` | Run a code or design audit |
+| POST | `/projects/{project_id}/audits` | Run a basic code or design audit |
+| POST | `/projects/{project_id}/ai-audits` | Run a DeepSeek code or design audit |
 | GET | `/projects/{project_id}/audits` | List audits; supports `kind`, `offset`, and `limit` |
 | GET | `/audits/{audit_id}` | Get one audit |
 | GET | `/audits/{audit_id}/findings` | List findings; supports `severity`, `status`, `offset`, and `limit` |
@@ -210,6 +246,8 @@ app/
   security.py              Argon2 hashing and JWT signing/verification
   api/routes/              API endpoints
   api/dependencies.py      request session, commit/rollback and authenticated user
+  web/                     frontend HTML, CSS, JS and SVG icon
+  web.py                   explicit frontend page routes
   schemas/                 Pydantic request and response models
   services/                business rules and audit checks
   database.py              environment configuration and session factory
@@ -280,3 +318,16 @@ across application lifespans. `alembic check` found no schema differences.
 Swagger verified registration 201, duplicate 409, malformed JSON 422, wrong password 401,
 login 200, and protected GET 401 before authorization / 200 afterwards (local port 8002).
 See [file explanations](docs/auth-changes.md) and [manual checklist](docs/swagger-checklist.md).
+
+
+## Assignment 8 verification
+
+On 1 December 2026: **56 automated tests passed** against PostgreSQL 17.12.
+The final check results and browser QA are documented in [verification](docs/mvp-verification.md).
+Tests mock DeepSeek HTTP responses to exercise failures and validated persistence without billing an account;
+a live provider test requires the owner's API key. The local browser exercised registration, code/design
+basic audits, finding resolution, persistence after reload, project editing, and incorrect login.
+
+Deployment uses Vercel's FastAPI runtime with external PostgreSQL (e.g. Neon). `vercel.json` sets a 120-second
+function limit; the provider call is capped at 85 seconds. `/ready` verifies the database and schema revision;
+`/health` checks the app process. Migrations are explicit: `python scripts/migrate.py` against the target database.

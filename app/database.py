@@ -15,7 +15,11 @@ def database_url():
         raise RuntimeError(
             "Set DATABASE_URL in the environment or .env before starting BitRate"
         )
-    return value
+    return (
+        "postgresql://" + value[len("postgres://") :]
+        if value.startswith("postgres://")
+        else value
+    )
 
 
 def make_engine(url):
@@ -23,7 +27,12 @@ def make_engine(url):
     if parsed.get_backend_name() != "postgresql":
         raise ValueError("BitRate requires a PostgreSQL DATABASE_URL")
     return create_engine(
-        parsed.set(drivername="postgresql+psycopg"), pool_pre_ping=True
+        parsed.set(drivername="postgresql+psycopg"),
+        pool_pre_ping=True,
+        pool_size=2,
+        max_overflow=3,
+        pool_recycle=240,
+        connect_args={"connect_timeout": 10},
     )
 
 

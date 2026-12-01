@@ -33,10 +33,27 @@ def create_audit(session: Session, project_id: UUID, data, *, user_id: UUID):
         if isinstance(data, CodeAuditCreate)
         else analyze_design(data)
     )
-    audit = Audit(project_id=project_id, kind=data.kind, initial_score=score(issues))
+    audit = Audit(
+        project_id=project_id,
+        kind=data.kind,
+        initial_score=score(issues),
+        summary="Rule-based checks on the supplied input. This is not a complete security or accessibility audit.",
+        input_label=data.input_label
+        or ("Python source" if data.kind == "code" else "UI element specifications"),
+    )
     audit.findings = [
         Finding(
             rule_id=rule_id,
+            category=(
+                "accessibility"
+                if data.kind == "design"
+                else (
+                    "security"
+                    if rule_id
+                    in {"eval_call", "exec_call", "hardcoded_secret", "unsafe_call"}
+                    else "code_quality"
+                )
+            ),
             description=description,
             recommendation=recommendation,
             severity=severity,

@@ -1,4 +1,9 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
+from app.web import router as web_router
+from app.api.routes.readiness import router as readiness_router
 from fastapi import FastAPI
 from app.api.error_handlers import register_error_handlers
 from app.api.router import router
@@ -22,14 +27,53 @@ def create_app(url: str | None = None) -> FastAPI:
 
     application = FastAPI(
         title="BitRate API",
-        version="0.3.0",
+        version="0.4.0",
         lifespan=lifespan,
         description="Independent code/security and frontend design assessments.",
     )
     register_error_handlers(application)
+    application.include_router(readiness_router)
     application.include_router(auth_router)
     application.include_router(health_router)
     application.include_router(router)
+    application.mount(
+        "/assets",
+        StaticFiles(directory=Path(__file__).parent / "web" / "assets"),
+        name="assets",
+    )
+    application.include_router(web_router)
+
+    @application.middleware("http")
+    async def request_limits(request, call_next):
+        if request.url.path.endswith("/ai-audits") and request.method == "POST":
+            chunks, size = [], 0
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > 3 * 1024 * 1024:
+                    return JSONResponse(
+                        status_code=413,
+                        content={
+                            "detail": "Submission too large. Use an image up to 2 MiB."
+                        },
+                    )
+                chunks.append(chunk)
+            request._body = b"".join(chunks)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        if request.url.path.startswith(("/api/", "/auth/")):
+            response.headers["Cache-Control"] = "no-store"
+        if response.headers.get("content-type", "").startswith(
+            "text/html"
+        ) and request.url.path not in {"/docs", "/redoc", "/docs/oauth2-redirect"}:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; connect-src 'self'; "
+                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+                "font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; "
+                "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+            )
+        return response
+
     return application
 
 

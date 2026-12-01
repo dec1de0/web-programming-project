@@ -13,6 +13,7 @@ class FindingRead(RequestSchema):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     audit_id: UUID
+    category: str = "best_practices"
     rule_id: str
     description: str
     recommendation: str

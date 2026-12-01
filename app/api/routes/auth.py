@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Request, Response
-from app.api.dependencies import DBSession
+from app.api.dependencies import DBSession, CurrentUser
 from app.schemas.auth import Credentials, UserRead, TokenRead
 from app.schemas.common import ErrorResponse
 from app.security import create_token, TOKEN_SECONDS
@@ -30,3 +30,8 @@ def login(data: Credentials, session: DBSession, request: Request, response: Res
         access_token=create_token(user.id, request.app.state.jwt_secret),
         expires_in=TOKEN_SECONDS,
     )
+
+
+@router.get("/me", response_model=UserRead)
+def current_profile(user: CurrentUser):
+    return user

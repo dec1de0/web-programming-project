@@ -9,6 +9,7 @@ from app.schemas.common import RequestSchema
 
 class CodeAuditCreate(RequestSchema):
     kind: Literal["code"]
+    input_label: str = Field(default="", max_length=150)
     source: str = Field(min_length=1, max_length=50000)
 
 
@@ -24,6 +25,7 @@ class DesignElement(RequestSchema):
 
 class DesignAuditCreate(RequestSchema):
     kind: Literal["design"]
+    input_label: str = Field(default="", max_length=150)
     elements: list[DesignElement] = Field(min_length=1, max_length=100)
 
 
@@ -37,6 +39,10 @@ class AuditRead(RequestSchema):
     id: UUID
     project_id: UUID
     kind: Literal["code", "design"]
+    analyzer: str = "rules"
+    model: str = ""
+    summary: str = ""
+    input_label: str = ""
     rules_version: str
     created_at: datetime
     initial_score: int = Field(ge=0, le=100)
@@ -56,4 +62,5 @@ class ReportRead(RequestSchema):
     current_score: int
     open_count: int
     resolved_count: int
+    category_scores: dict[str, int] = Field(default_factory=dict)
     score_rule: str

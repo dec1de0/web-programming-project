@@ -8,3 +8,6 @@ __pycache__/
 .npm-cache/
 .local-appdata/
 
+.vercel/
+.env.*
+!.env.example

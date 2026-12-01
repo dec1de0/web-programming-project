@@ -14,3 +14,15 @@ class ResourceNotFound(DomainError):
 
 class ResourceConflict(DomainError):
     pass
+
+
+class ServiceUnavailable(DomainError):
+    pass
+
+
+class UpstreamError(DomainError):
+    pass
+
+
+class RateLimited(DomainError):
+    pass
