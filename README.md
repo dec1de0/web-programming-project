@@ -6,7 +6,11 @@ Choose **DeepSeek AI** for source-code and screenshot/HTML/CSS reviews, or **bas
 
 ## Application link
 
-Local MVP: <http://127.0.0.1:8002/>. **Public deployment pending**: Vercel and a cloud PostgreSQL database must be connected. A public application URL will be added here after successful deployment and verification; localhost is not the submission URL.
+Public application: **https://bitrate-chi.vercel.app/**. API documentation: <https://bitrate-chi.vercel.app/docs>.
+
+Verified on 1 December 2026: the frontend loads and `/ready` confirms PostgreSQL connectivity and schema `0003`. Production AI is not configured yet; add `DEEPSEEK_API_KEY` in Vercel and redeploy. Full production workflow verification remains pending.
+
+Local development: <http://127.0.0.1:8002/>.
 
 See [deployment steps](docs/deployment.md) and [Assignment 8 file explanations](docs/mvp-changes.md).
 
