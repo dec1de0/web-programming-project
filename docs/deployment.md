@@ -2,7 +2,7 @@
 
 Frontend и FastAPI публикуются одним Vercel-проектом. PostgreSQL работает отдельно в Neon.
 Браузер отправляет запросы на тот же домен, поэтому отдельные CORS-настройки не нужны.
-Состояние публикации: **ещё не выполнена**. Конфигурация подготовлена; публичной ссылки пока нет.
+Публичный адрес приложения — [bitrate-chi.vercel.app](https://bitrate-chi.vercel.app/).
 
 ## 1. Создать PostgreSQL
 
@@ -24,7 +24,7 @@ Git или сообщениях. Скопируйте их непосредст�
 python -c 'import getpass, os, subprocess, sys; env = dict(os.environ, MIGRATION_DATABASE_URL=getpass.getpass("Neon direct PostgreSQL URL: ")); subprocess.run([sys.executable, "scripts/migrate.py"], env=env, check=True)'
 ```
 
-`scripts/migrate.py` применит `0001 → 0002 → 0003` и сравнит итоговую схему с SQLAlchemy.
+`scripts/migrate.py` применит `0001 → 0002 → 0003 → 0004` из чистого checkout и сравнит итоговую схему с SQLAlchemy.
 Он использует `MIGRATION_DATABASE_URL`, если задана, иначе `DATABASE_URL` из окружения или `.env`.
 Убедитесь, что выбрана именно новая база BitRate. Старые локальные данные автоматически в Neon не копируются.
 **Никогда не направляйте тесты на рабочую базу**: pytest очищает отдельную базу с суффиксом `_test`.
@@ -63,14 +63,29 @@ Frontend не требует npm-сборки; его файлы лежат в `
 
 ## 4. Проверить опубликованное приложение
 
-1. `/health` возвращает 200; `/ready` возвращает 200, `database=connected`, `schema=0003`.
+1. `/health` возвращает 200; после выпуска AutoFix `/ready` возвращает 200, `database=connected`, `schema=0004`.
 2. Откройте `/`, зарегистрируйтесь и войдите. В `/docs` проверьте регистрацию, вход и Authorize.
 3. Создайте проект, выполните basic-аудит Python и design-аудит, откройте отчёт.
 4. С корректным ключом выполните AI-аудит небольшого кода и AI-аудит скриншота.
 5. Обновите страницу: проект, отчёт и закрытое замечание должны остаться.
 6. В другом аккаунте чужой отчёт недоступен; без токена API возвращает 401.
-7. После успешной проверки замените pending-текст в README на настоящий production URL,
-   сохраните проверку в `docs/mvp-verification.md`, закоммитьте и отправьте в общий репозиторий.
+7. В отдельном учебном GitHub-репозитории пройдите AutoFix от подключения до настоящего PR. Проверьте выбранные файлы и ветку.
+8. После настройки Browserless захватите публичную тестовую страницу. Проверьте обе ширины и сохранённый отчёт. Затем подтвердите связь с учебным GitHub-репозиторием.
+
+## Live Website Review
+
+Используйте выделенный Browserless fleet с доступом к REST `/function`. Скрипт захвата использует Puppeteer, чтобы получить снимки и DOM за один вызов на размер экрана. Для развёртывания в Vercel локальный Chromium не нужен.
+
+Согласуйте с владельцем fleet блокировку соединений с loopback, частными, зарезервированными, link-local и metadata-адресами на сетевом уровне. Проверьте защиту при каждом соединении, включая перенаправления, DNS rebinding, запросы подресурсов и отдельные браузерные процессы. Отключите доступ к внутренним сетям и сохранённым браузерным сессиям. Проверка DNS в BitRate выполняется перед отправкой URL, а конечную проверку соединений выполняет изолированная сеть Browserless.
+
+| Переменная | Значение |
+|---|---|
+| `BROWSERLESS_API_KEY` | Серверный токен выделенного fleet |
+| `BROWSERLESS_HOST` | Хост из панели Browserless, например `chrome.browserless.io`, без схемы и пути |
+| `BROWSERLESS_PUBLIC_EGRESS_VERIFIED` | `true` после проверки сетевой политики выбранного fleet |
+| `DEEPSEEK_VISION_MODEL` | `deepseek-flash` с image input в Chat Completions |
+
+При отсутствии этих настроек Live Website Review возвращает ошибку и предлагает загрузить снимок вручную. Проверяйте настройки и тестовый сайт перед выпуском. [Browserless Function API](https://docs.browserless.io/rest-apis/function) · [Browserless Enterprise](https://docs.browserless.io/enterprise/overview) · [DeepSeek Vision](https://api-docs.deepseek.com/guides/vision)
 
 Отправлять в Moodle нужно ссылку GitHub; ссылка приложения должна быть в README.
 

@@ -1,5 +1,6 @@
 import { api, allItems, session, setSession, clearSession } from "./api.js";
 import { startMesh } from "./mesh.js";
+import { forgetRepository, repositoryForm, repositoryReport, websiteForm, websiteReport } from "./autofix.js";
 const app = document.querySelector("#app"),
   modal = document.querySelector("#modal");
 const icons = {
@@ -157,6 +158,14 @@ async function render() {
       return await projectPage(path.split("/")[2], version);
     if (path.startsWith("/reports/"))
       return await reportPage(path.split("/")[2], version);
+    if (/^\/(reviews|website-reviews)\/[^/]+$/.test(path)) {
+      loading();
+      const review = await api("/api/v1" + path);
+      if (version !== routeVersion) return;
+      shell('<section class="page" id="review-page"></section>');
+      const report = path.startsWith("/reviews/") ? repositoryReport : websiteReport;
+      return report(document.querySelector("#review-page"), review, { esc });
+    }
     routeError({
       status: 404,
       message: "Check the link or return to your projects.",
@@ -232,20 +241,21 @@ async function newAudit(version) {
   if (version !== routeVersion) return;
   const params = new URLSearchParams(location.search),
     chosen = params.get("kind");
+  const workflow = params.get("workflow");
+  const projectQuery = params.get("project") ? "&project=" + encodeURIComponent(params.get("project")) : "";
+  const current = workflow || "code";
+  const links = [
+    ["code", "Code Review", "/audit/new?kind=code" + projectQuery],
+    ["website", "Live Website Review", "/audit/new?workflow=website" + projectQuery],
+    ["repository", "Repository AutoFix", "/audit/new?workflow=repository" + projectQuery],
+  ];
   shell(
-    `<section class="page"><div class="back-row"><a data-nav href="/projects">${icon("back")} Your projects</a></div><div class="page-heading"><span class="eyebrow">Pick a perspective</span><h1>What do you want<br>to check?</h1><p>A focused review starts with the right lens.</p></div><div class="modes"><button class="mode code" id="mode-code" aria-pressed="false"><span class="mode-icon">${icon("code")}</span><h2>Code Quality</h2><p>Safer code. Clearer structure.<br>Fewer surprises.</p><span class="mode-go">${icon("arrow")}</span></button><button class="mode design" id="mode-design" aria-pressed="false"><span class="mode-icon">${icon("image")}</span><h2>Design Quality</h2><p>Considered visuals.<br>Better experiences.</p><span class="mode-go">${icon("arrow")}</span></button></div><p class="mode-note">Two independent reviews. Actionable insights for each.</p><div id="submission"></div></section>`,
+    `<section class="page"><div class="back-row"><a data-nav href="/projects">${icon("back")} Your projects</a></div><div class="page-title-row"><h1>Start a review</h1></div><nav class="review-nav" aria-label="Review workflows">${links.map(([key, label, href]) => `<a class="btn ${current === key ? "primary" : ""}" data-nav href="${href}" ${current === key ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>${current === "code" ? `<p class="review-details"><a data-nav href="/audit/new?kind=${chosen === "design" ? "code" : "design"}${projectQuery}">${chosen === "design" ? "Switch to manual code review" : "Open manual design review"}</a></p>` : ""}<div id="submission"></div></section>`,
   );
-  function choose(kind) {
-    document.querySelectorAll(".mode").forEach((el) => {
-      el.classList.toggle("selected", el.id === `mode-${kind}`);
-      el.setAttribute("aria-pressed", String(el.id === `mode-${kind}`));
-    });
-    submission(kind, caps, projects, params);
-  }
-  document.querySelector("#mode-code").onclick = () => choose("code");
-  document.querySelector("#mode-design").onclick = () => choose("design");
-  if (["code", "design"].includes(chosen)) choose(chosen);
-  else if (draft) choose(draft.kind);
+  const root = document.querySelector("#submission");
+  if (workflow === "repository") return repositoryForm(root, projects, params, { esc, navigate });
+  if (workflow === "website") return websiteForm(root, projects, params, { esc, navigate });
+  submission(chosen === "design" ? "design" : "code", caps, projects, params);
 }
 function submission(kind, caps, projects, params) {
   const saved = draft?.kind === kind ? draft : null;
@@ -525,15 +535,22 @@ async function projectsPage(version) {
 }
 async function projectPage(id, version) {
   loading();
-  const [project, audits] = await Promise.all([
+  const [project, audits, reviews] = await Promise.all([
     api(`/api/v1/projects/${id}`),
     allItems(`/api/v1/projects/${id}/audits`),
+    api(`/api/v1/projects/${id}/reviews`),
   ]);
   if (version !== routeVersion) return;
   audits.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   shell(
     `<section class="page"><div class="back-row"><a data-nav href="/projects">${icon("back")} All projects</a></div><div class="page-title-row"><div><span class="eyebrow">Project history</span><h1 class="wrap">${esc(project.name)}</h1><p class="wrap">${esc(project.description || "Every review is another step forward.")}</p></div><div class="header-actions"><button id="edit-project" class="btn">Edit</button><a class="btn primary" data-nav href="/audit/new?project=${id}">${icon("plus")} New audit</a></div></div>${audits.length ? `<div class="section-title"><h2>${audits.length} saved review${audits.length !== 1 ? "s" : ""}</h2><div class="filter-row"><label for="kind-filter" class="muted" style="font-size:.83rem">Show</label><select id="kind-filter"><option value="all">All reviews</option><option value="code">Code quality</option><option value="design">Design quality</option></select></div></div><div id="audit-list" class="audit-list"></div>` : empty("A new perspective awaits.", "Run your first audit to see findings and track improvements.", "Start an audit", `/audit/new?project=${id}`)}<div style="margin-top:35px"><button class="btn text" id="delete-project">Delete project</button></div></section>`,
   );
+  if (reviews.length) {
+    const history = document.createElement("section");
+    history.className = "review-details";
+    history.innerHTML = `<h2>Repository and website reviews</h2><div class="audit-list">${reviews.map((review) => `<a class="audit-row" data-nav href="/${review.kind === "website" ? "website-reviews" : "reviews"}/${review.id}"><div class="audit-info"><h3 class="wrap">${esc(review.label)}</h3><p>${esc(date(review.created_at))} · ${review.kind === "website" ? "Live Website Review" : "Repository AutoFix"}</p></div>${icon("chevron")}</a>`).join("")}</div>`;
+    document.querySelector("#delete-project").parentElement.before(history);
+  }
   function list(kind = "all") {
     document.querySelector("#audit-list").innerHTML =
       audits
@@ -741,6 +758,7 @@ document.addEventListener("click", (e) => {
     if (activeRun)
       return toast("Wait for your analysis to finish before signing out.");
     clearSession();
+    forgetRepository();
     draft = null;
     toast("Signed out.");
     navigate("/login");

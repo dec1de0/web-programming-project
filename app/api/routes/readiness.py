@@ -11,7 +11,7 @@ def ready(request: Request):
     try:
         with request.app.state.session_factory() as session:
             revision = session.scalar(text("SELECT version_num FROM alembic_version"))
-        if revision != "0003":
+        if revision != "0004":
             return JSONResponse(
                 status_code=503,
                 content={

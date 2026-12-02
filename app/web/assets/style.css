@@ -12,6 +12,55 @@
   --sans: "DM Sans", sans-serif;
   --serif: "Instrument Serif", Georgia, serif;
 }
+
+.review-nav,
+.review-check {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.review-nav { margin-bottom: 1.5rem; }
+.review-workspace { margin: 1.5rem 0; }
+.review-workspace > * + * { margin-top: 1rem; }
+.review-workspace fieldset { min-width: 0; border: 1px solid var(--line); }
+.review-details { margin: 1rem 0; }
+.review-details summary { cursor: pointer; }
+.review-details a, .notice a { text-decoration: underline; text-underline-offset: 0.2em; }
+.review-file-list {
+  max-height: 19rem;
+  overflow: auto;
+  padding: 0.55rem;
+}
+ul.review-file-list { padding-left: 1.5rem; }
+.review-check { flex-wrap: nowrap; align-items: baseline; }
+.review-check input { width: auto; flex: none; accent-color: var(--green); }
+.review-check code, .review-file-list code, .review-finding code { overflow-wrap: anywhere; }
+.review-file-list .review-check { padding: 0.3rem 0; }
+.review-file-list small { margin-left: auto; white-space: nowrap; }
+.review-finding { padding: 1rem 0; border-top: 1px solid var(--line); }
+.review-finding > * + * { margin-top: 0.45rem; }
+.review-severity { color: var(--warm); font-size: 0.82rem; text-transform: capitalize; }
+.review-severity.high, .review-severity.critical { color: var(--red); }
+.review-diff, .review-source {
+  margin-bottom: 0;
+  overflow: auto;
+  max-height: 28rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 0.8rem;
+}
+.review-diff > span { display: block; min-width: max-content; padding: 0 0.35rem; }
+.review-diff .added { background: #183624; color: #b3f3c3; }
+.review-diff .removed { background: #3d2024; color: #ffb7bc; }
+.review-captures { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 1rem; }
+.review-capture { display: block; width: 100%; height: auto; margin-top: 0.65rem; border: 1px solid var(--line); }
+.review-captures section:last-child .review-capture { max-width: 390px; }
+@media (max-width: 650px) {
+  .review-captures { grid-template-columns: minmax(0, 1fr); }
+  .review-nav .btn { flex-grow: 1; }
+}
 * {
   box-sizing: border-box;
 }

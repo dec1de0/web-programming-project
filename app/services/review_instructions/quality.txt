@@ -1,0 +1,1 @@
+Look for concrete correctness and maintenance issues, including unhandled failures, inconsistent state and avoidable duplication. Explain the impact and prefer a local correction with minimal behavior changes.

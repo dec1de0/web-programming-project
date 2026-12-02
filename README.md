@@ -8,7 +8,7 @@ Choose **DeepSeek AI** for source-code and screenshot/HTML/CSS reviews, or **bas
 
 Public application: **https://bitrate-chi.vercel.app/**. API documentation: <https://bitrate-chi.vercel.app/docs>.
 
-Verified on 1 December 2026: the frontend loads and `/ready` confirms PostgreSQL connectivity and schema `0003`. Production AI is not configured yet; add `DEEPSEEK_API_KEY` in Vercel and redeploy. Full production workflow verification remains pending.
+The AutoFix and Live Website Review release expects database schema `0004`. Check `/ready` to see which schema the live deployment is serving.
 
 Local development: <http://127.0.0.1:8002/>.
 
@@ -18,7 +18,15 @@ See [deployment steps](docs/deployment.md) and [Assignment 8 file explanations](
 
 BitRate helps you find simple problems in code or UI elements and track which problems you have fixed. For example, it can find an `eval()` call in Python code or a button without a label. It creates a finding for each problem and shows a score in a report.
 
-Use the web application at `/` or the API documentation at `/docs`. Reports are persisted in PostgreSQL and isolated by resource ownership. BitRate analyzes supplied material; it does not crawl live URLs or clone Git repositories.
+Use the web application at `/` or the API documentation at `/docs`. Reports are persisted in PostgreSQL and isolated by resource ownership.
+
+## Review workflows
+
+- **Code Review** accepts pasted source and source files. The same page links to the manual design review for screenshots, HTML/CSS and UI specifications.
+- **Repository AutoFix** reads a pinned GitHub commit, reviews up to 15 explicitly selected files and proposes changes for selected findings. A fine-grained PAT needs Contents and Pull requests read/write plus Metadata read access. Select only the intended repository and choose a short expiration. The token is kept in page memory. Selected source is sent to DeepSeek after consent and stored in the project alongside the review. Approve individual files to open a PR on a new branch. [GitHub PAT guide](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+- **Live Website Review** captures desktop and mobile sections for up to three public pages of the same origin. It sends screenshots and bounded DOM observations to DeepSeek after consent. Use a verified public-only Browserless fleet and the documented DeepSeek image model. If live capture is unavailable, use manual screenshot upload. You can connect a corresponding repository from the report after confirming the relationship. [Live capture deployment setup](docs/deployment.md#live-website-review)
+
+The shared AI limit counts saved audits, website and repository reports, and fix proposals together. For the database relationships, code excerpts and demo, see the [Russian defense guide](docs/AUTOFIX-DEFENSE.md).
 
 ## Run the project
 

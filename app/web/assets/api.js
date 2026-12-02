@@ -42,7 +42,7 @@ export async function api(path, { method = "GET", body, auth = true } = {}) {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(105000),
+      signal: AbortSignal.timeout(path.endsWith("/website-review") ? 117000 : 105000),
     });
   } catch (error) {
     throw new ApiError(
