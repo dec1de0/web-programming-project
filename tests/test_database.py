@@ -19,7 +19,7 @@ def test_restart_preserves_related_data(client, db_url):
         assert restarted.get(f"/api/v1/projects/{pid}").json()["name"] == "Persistent"
         assert restarted.get(f"/api/v1/audits/{aid}/findings").json()["total"] == 1
         assert (
-            restarted.get(f"/api/v1/audits/{aid}/report").json()["initial_score"] == 80
+            restarted.get(f"/api/v1/audits/{aid}/report").json()["initial_score"] == 4
         )
 
 

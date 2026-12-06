@@ -9,6 +9,7 @@ from sqlalchemy import select
 
 from app.errors import DomainError, ResourceConflict, ResourceNotFound, UpstreamError
 from app.models import FixProposal, Project, Review
+from app.scoring import SEVERITY_GUIDE, five_point_score, stored_score
 from app.schemas.autofix import FixResult, MAX_SOURCE, RepositoryResult
 from app.services import ai, github, projects
 
@@ -72,8 +73,10 @@ def create_review(session, project_id, data, user_id):
         + "\n"
         + instructions(data.focus)
         + "\nReport only actionable issues grounded in the inspected files. Use a 1-based line number. "
-        "If supplied, correlate visual observations with source evidence. Ignore observations you cannot locate."
-        "\nJSON schema: " + json.dumps(RepositoryResult.model_json_schema()),
+        "If supplied, correlate visual observations with source evidence. Ignore observations you cannot locate. "
+        + SEVERITY_GUIDE
+        + "\nJSON schema: "
+        + json.dumps(RepositoryResult.model_json_schema()),
         {
             "sources": {path: f["content"] for path, f in sources.items()},
             "visual_findings": visual,
@@ -121,6 +124,9 @@ def public_review(review):
         "id": review.id,
         "repo": data["repo"],
         "findings": data["findings"],
+        "score": five_point_score(
+            stored_score(f["severity"] for f in data["findings"])
+        ),
         "inspected": list(data["sources"]),
         "skipped": data["skipped"],
         "publication": review.publication,

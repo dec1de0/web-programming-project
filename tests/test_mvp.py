@@ -8,7 +8,6 @@ import httpx
 import pytest
 from PIL import Image
 from app.services import ai
-from app.schemas.ai import AIAuditCreate
 
 RESULT = {
     "summary": "The supplied code contains a dynamic execution risk.",
@@ -83,7 +82,7 @@ def test_ai_full_workflow(client, project, provider):
     )
     assert r.status_code == 201, r.text
     audit = r.json()
-    assert audit["initial_score"] == 80 and audit["analyzer"] == "deepseek"
+    assert audit["initial_score"] == 4 and audit["analyzer"] == "deepseek"
     assert audit["summary"] == RESULT["summary"] and "source" not in audit
     assert provider[0]["response_format"] == {"type": "json_object"}
     assert provider[0]["messages"][1]["content"][0]["type"] == "text"
@@ -91,7 +90,7 @@ def test_ai_full_workflow(client, project, provider):
     base = f"/api/v1/audits/{aid}"
     findings = client.get(base + "/findings").json()["items"]
     report = client.get(base + "/report").json()
-    assert report["category_scores"]["security"] == 80
+    assert report["category_scores"]["security"] == 4
     assert (
         client.patch(
             base + "/findings/" + findings[0]["id"],
@@ -99,8 +98,8 @@ def test_ai_full_workflow(client, project, provider):
         ).status_code
         == 200
     )
-    assert client.get(base + "/report").json()["current_score"] == 100
-    assert client.get(base + "/report").json()["category_scores"]["security"] == 100
+    assert client.get(base + "/report").json()["current_score"] == 5
+    assert client.get(base + "/report").json()["category_scores"]["security"] == 5
     assert client.delete("/api/v1/projects/" + project).status_code == 204
     assert client.get(base).status_code == 404
 
@@ -255,7 +254,7 @@ def test_valid_screenshot_payload(client, project, provider, monkeypatch):
         f"/api/v1/projects/{project}/ai-audits",
         json={"kind": "design", "screenshot": screenshot},
     )
-    assert r.status_code == 201 and r.json()["initial_score"] == 100
+    assert r.status_code == 201 and r.json()["initial_score"] == 5
     assert "screenshot" not in r.text
 
 
@@ -327,7 +326,7 @@ def test_basic_report_preserves_label_and_only_assesses_supported_categories(
     assert response.status_code == 201
     assert response.json()["input_label"] == "example.py"
     report = client.get(f"/api/v1/audits/{response.json()['id']}/report").json()
-    assert report["category_scores"] == {"code_quality": 100, "security": 80}
+    assert report["category_scores"] == {"code_quality": 5, "security": 4}
 
 
 def test_parallel_ai_request_is_rejected_before_provider_call(

@@ -16,7 +16,7 @@
 7. `GET /api/v1/projects/{project_id}/audits` → 200; проверьте фильтр `kind=code`.
 8. `GET /api/v1/audits/{audit_id}`, `GET /api/v1/audits/{audit_id}/findings` и `GET /api/v1/audits/{audit_id}/report` → 200. Проверьте фильтры `severity` и `status`.
 9. `PATCH /api/v1/audits/{audit_id}/findings/{finding_id}`: `{"status":"resolved","resolution_note":"Исправлено"}` → 200; без комментария → 422; повторно → 409. `{"status":"open"}` → 200.
-10. Сравните оценки отчёта до и после смены статуса.
+10. Сравните оценки отчёта по шкале 0–5 до и после смены статуса. Исходная оценка остаётся прежней. [Формула и критерии](../README.md#checks-and-scores).
 11. `DELETE /api/v1/projects/{project_id}` → 204; повторное удаление → 404. Запросы его аудитов, замечаний и отчётов → 404.
 12. До удаления проекта перезапустите backend. Проект, аудиты, findings и их статусы должны сохраниться.
 

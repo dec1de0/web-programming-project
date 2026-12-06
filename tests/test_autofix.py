@@ -188,6 +188,7 @@ def create_review(client, mock_ai):
     )
     assert report.status_code == 201, report.text
     assert TOKEN not in report.text
+    assert report.json()["score"] == 4.5
     assert set(report.json()["inspected"]) == set(SOURCE)
     assert ".github/workflows/publish.js" in report.json()["skipped"]
     return f"/api/v1/reviews/{report.json()['id']}"
@@ -417,7 +418,7 @@ def test_live_review_and_repository_link(client, monkeypatch, mock_ai, mock_gith
     )
     visual = client.post(path, json=body)
     assert visual.status_code == 201, visual.text
-    assert visual.json()["score"] < 100
+    assert visual.json()["score"] == 4.5
     visual_id = visual.json()["id"]
     assert client.get(f"/api/v1/website-reviews/{visual_id}").json() == visual.json()
     repo_body = {

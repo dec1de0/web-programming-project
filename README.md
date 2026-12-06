@@ -145,8 +145,11 @@ Data is stored in **PostgreSQL** and remains available after backend restarts.
 
 - **Code:** Python syntax errors, calls to `eval` or `exec`, possible hardcoded secrets, and functions longer than 30 lines.
 - **Design:** missing labels on interactive elements, text contrast below 4.5:1, font size below 14 px, and provided interactive width or height below 44 px.
-- **Score:** starts at 100. Each finding removes points: low = 5, medium = 10, high = 20, critical = 30. The score cannot go below 0.
-- **Report:** `initial_score` includes all findings from the audit. `current_score` includes only open findings.
+- **Score (0–5):** starts at 5. Each distinct finding deducts 0.25 (low), 0.5 (medium), 1 (high), or 1.5 (critical). The score stops at 0. For example, one high and one low finding give **3.75/5**.
+- **Report:** `initial_score` includes all audit findings. `current_score` and category scores use open findings. Live Website Review and Repository AutoFix score the findings from the captured pages or selected files.
+- **Severity criteria:** low covers local friction or cleanup. Medium covers a clear problem with a workaround. High covers a broken important task or serious exposure. Critical requires evidence of a broadly blocked core task or severe security impact. AI findings specify the evidence, impact, and an actionable change.
+- **Why 0–5?** A short scale makes reports easier to compare. The model classifies evidence and impact. BitRate computes the score, so identical findings always produce the same grade. A 5 means the review recorded no applicable findings. Its scope still depends on what was reviewed.
+- **Compatibility:** API and report values are now on the 0–5 scale and can have fractions. Stored integers retain their existing scale and are divided by 20 when read, so historical grades keep their relative value without a database migration.
 
 Marking a finding as resolved means that a user says it was fixed. To check the changed code or design again, run a new audit. These checks are for a class project; they are not a full security scan or a visual review of a real web page.
 

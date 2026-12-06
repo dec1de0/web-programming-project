@@ -18,6 +18,7 @@ function submit(form, work) {
   form.onsubmit = async (event) => {
     event.preventDefault();
     const control = event.submitter;
+    if (!control || form.hasAttribute("aria-busy")) return;
     const error = form.querySelector("[role=alert]");
     const label = control.textContent;
     form.querySelectorAll("button").forEach((button) => { button.disabled = true; });
@@ -60,23 +61,34 @@ function tokenFrom(form) {
 }
 
 function projectField(projects, project, esc) {
-  return `<div class="field"><label for="review-project">Project</label><select id="review-project" name="project" required><option value="">Select a project</option>${projects.map((p) => `<option value="${p.id}" ${p.id === project ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>${projects.length ? "" : '<small><a data-nav href="/projects">Create a project to save this review.</a></small>'}</div>`;
+  return `<div class="field"><div class="field-label-row"><label for="review-project">Save to project</label><button class="inline-btn" type="button" data-new-project>+ New project</button></div><select id="review-project" name="project" required><option value="">Select a project</option>${projects.map((p) => `<option value="${p.id}" ${p.id === project ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>`;
 }
 
-export function repositoryForm(root, projects, params, { esc, navigate }) {
+function connectProjectField(form, projects, createProject) {
+  const select = form.elements.project;
+  form.querySelector("[data-new-project]").onclick = () => {
+    createProject((project) => {
+      projects.push(project);
+      select.add(new Option(project.name, project.id, false, true));
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+}
+
+export function repositoryForm(root, projects, params, { esc, navigate, createProject }) {
   root.innerHTML = `<form class="workspace review-workspace" id="connect-repository" method="post">
-    <h2>Connect a GitHub repository</h2>
-    <div class="field"><label for="repo-url">GitHub repository URL</label><input type="url" id="repo-url" name="repository" placeholder="https://github.com/owner/repository" maxlength="250" required></div>
+    <h1>Repository AutoFix</h1>
+    <div class="field"><label for="repo-url">Repository URL</label><input type="url" id="repo-url" name="repository" placeholder="https://github.com/owner/repository" maxlength="250" required></div>
     ${tokenField("repo-token")}
-    <p class="muted">BitRate uses the token to read files and create a branch and pull request after approval. Reconnect after refreshing the page.</p>
-    <details class="review-details"><summary>Set up a fine-grained token</summary><ol>
-      <li><a href="${TOKEN_URL}" target="_blank" rel="noopener noreferrer">Open GitHub token settings</a> and choose a short expiration.</li>
-      <li>Under Repository access, select only the intended repository.</li>
-      <li>Set Contents and Pull requests to Read and write. Metadata is read-only.</li>
-      <li>Generate the token and paste it above.</li></ol>
-      <p><a href="https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens" target="_blank" rel="noopener noreferrer">Official GitHub documentation</a> · <a href="https://www.youtube.com/watch?v=ZgARMqR3qq8" target="_blank" rel="noopener noreferrer">Video tutorial</a></p>
+    <p class="muted">Used to read files and open an approved PR.</p>
+    <details class="review-details"><summary>Token setup</summary><ol>
+      <li><a href="${TOKEN_URL}" target="_blank" rel="noopener noreferrer">Create a fine-grained token</a> with a short expiry.</li>
+      <li>Select one repository.</li>
+      <li>Contents and pull requests: read/write. Metadata: read.</li>
+      <li>Paste the token above.</li></ol>
+      <p><a href="https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens" target="_blank" rel="noopener noreferrer">GitHub docs</a> · <a href="https://www.youtube.com/watch?v=ZgARMqR3qq8" target="_blank" rel="noopener noreferrer">Video tutorial</a></p>
     </details>
-    ${alert}<div class="header-actions"><button class="btn primary" type="submit" data-pending="Connecting…">Connect repository</button><a class="btn" href="${TOKEN_URL}" target="_blank" rel="noopener noreferrer">Create GitHub token</a></div>
+    ${alert}<div class="header-actions"><button class="btn primary" type="submit" data-pending="Connecting…">Connect repository</button><a class="btn" href="${TOKEN_URL}" target="_blank" rel="noopener noreferrer">Get token</a></div>
   </form><div id="repository-selection"></div>`;
   const form = root.querySelector("#connect-repository");
   toggleToken(form);
@@ -96,25 +108,47 @@ export function repositoryForm(root, projects, params, { esc, navigate }) {
       <div class="workspace-top"><h2>${esc(repo.repository)}</h2><span class="muted">Connected</span></div>
       <p class="muted">Owner ${esc(repo.owner)} · Default branch ${esc(repo.branch)} · Commit <code>${esc(repo.commit.slice(0, 12))}</code></p>
       ${projectField(projects, params.get("project"), esc)}
-      ${websiteId ? '<label class="review-check"><input type="checkbox" name="confirm" required> I confirm this repository supplies the website in my report.</label>' : ""}
+      ${websiteId ? '<label class="review-check"><input type="checkbox" name="confirm" required> This repository powers the reviewed website.</label>' : ""}
       <div class="field"><label for="review-focus">Review focus</label><select name="focus" id="review-focus"><option value="full">Full review</option><option value="security">Security</option><option value="quality">Code quality</option><option value="design">Design and taste</option></select></div>
-      <fieldset><legend>Choose source files</legend><p class="muted">Up to 15 files and 40,000 UTF-8 bytes. Pick the relevant HTML, CSS and JavaScript for a visual fix.</p>
+      <fieldset><legend>Source files</legend><p class="muted">Up to 15 files ? 40,000 bytes.</p>
+        ${available.length > 6 ? '<div class="field"><label for="repository-filter">Filter files</label><input id="repository-filter" type="search" placeholder="e.g. src/ or .css" maxlength="200"></div>' : ""}
         <div class="review-file-list">${available.map((f) => `<label class="review-check"><input type="checkbox" name="path" value="${esc(f.path)}" data-bytes="${f.size}"><code>${esc(f.path)}</code><small>${f.size.toLocaleString()} B</small></label>`).join("") || "<p>No supported source files found.</p>"}</div>
+        <p data-no-files hidden>No matching files.</p>
+        <div class="repository-meter"><p data-selection aria-live="polite">0 selected · 0 B</p><button class="inline-btn" type="button" data-clear-files hidden>Clear selection</button></div>
       </fieldset>
-      <p class="muted" data-selection aria-live="polite">0 selected</p>
       <details class="review-details"><summary>Excluded files (${files.length - available.length})</summary><ul class="review-file-list">${files.filter((f) => f.reason).map((f) => `<li><code>${esc(f.path)}</code> · ${esc(f.reason)}</li>`).join("")}</ul></details>
-      <label class="review-check"><input type="checkbox" name="share" required> Send selected source files to DeepSeek and save the inspected source and proposals in this private BitRate project.</label>
-      ${alert}<button type="submit" class="btn primary" data-pending="Analyzing selected source…">Analyze selected files</button>
+      <label class="review-check"><input type="checkbox" name="share" required> Send selected files to DeepSeek and save them in this project.</label>
+      ${alert}<button type="submit" class="btn primary" data-pending="Analyzing selected source…">Analyze files</button>
     </form>`;
     const analysis = output.querySelector("form");
-    analysis.onchange = () => {
+    connectProjectField(analysis, projects, createProject);
+    const count = analysis.querySelector("[data-selection]");
+    const clear = analysis.querySelector("[data-clear-files]");
+    const pathsInput = [...analysis.querySelectorAll("[name=path]")];
+    const filter = analysis.querySelector("#repository-filter");
+    if (filter) filter.oninput = () => {
+      const query = filter.value.trim().toLowerCase();
+      for (const input of pathsInput) input.closest("label").hidden = !input.value.toLowerCase().includes(query);
+      analysis.querySelector("[data-no-files]").hidden = pathsInput.some((input) => !input.closest("label").hidden);
+    };
+    function updateSelection() {
       const checked = [...analysis.querySelectorAll("[name=path]:checked")];
       const bytes = checked.reduce((total, input) => total + Number(input.dataset.bytes), 0);
-      analysis.querySelector("[data-selection]").textContent = `${checked.length} selected · ${bytes.toLocaleString()} B`;
+      const overLimit = checked.length > 15 || bytes > 40000;
+      count.textContent = `${checked.length} selected · ${bytes.toLocaleString()} B${overLimit ? " · Over the review limit" : ""}`;
+      count.classList.toggle("over-limit", overLimit);
+      clear.hidden = !checked.length;
+    }
+    analysis.onchange = updateSelection;
+    clear.onclick = () => {
+      for (const input of pathsInput) input.checked = false;
+      updateSelection();
+      pathsInput.find((input) => !input.closest("label").hidden)?.focus();
     };
     submit(analysis, async () => {
       const paths = selected(analysis, "path");
       if (!paths.length || paths.length > 15) throw new Error("Select between 1 and 15 source files.");
+      if (count.classList.contains("over-limit")) throw new Error("Select files totaling 40,000 bytes or less.");
       if (connection?.repository !== repo.repository) throw new Error("Reconnect the repository to continue.");
       const result = await post(`/api/v1/projects/${analysis.elements.project.value}/repository-review`, {
         repository_url, token: connection.token, commit: repo.commit, paths, focus: analysis.elements.focus.value,
@@ -136,14 +170,14 @@ export function repositoryReport(root, review, { esc }) {
   root.innerHTML = `<div class="back-row"><a data-nav href="/projects/${review.project_id}">← Project history</a></div>
     <div class="page-title-row"><div><span class="eyebrow">Repository AutoFix</span><h1 class="wrap">${esc(repo.repository)}</h1><p>${esc(repo.branch)} · <code>${esc(repo.commit.slice(0, 12))}</code></p></div>
     <a class="btn" data-nav href="/audit/new?workflow=repository&project=${review.project_id}${review.website_review_id ? `&website=${review.website_review_id}` : ""}">Refresh analysis</a></div>
-    <p class="notice">This report covers ${review.inspected.length} selected files. Source changes have no rendered verification.</p>
+    <p class="notice"><strong>${review.score}/5</strong> ? ${review.inspected.length} files reviewed ? No visual verification.</p>
     <details class="review-details"><summary>Inspected files (${review.inspected.length})</summary><ul>${review.inspected.map((path) => `<li><code>${esc(path)}</code></li>`).join("")}</ul></details>
     <details class="review-details"><summary>Skipped files (${Object.keys(review.skipped).length})</summary><ul class="review-file-list">${Object.entries(review.skipped).map(([path, reason]) => `<li><code>${esc(path)}</code> · ${esc(reason)}</li>`).join("")}</ul></details>
     ${review.publication ? prLink(review.publication, esc) : `<form class="workspace review-workspace" method="post" id="generate-fixes">
       <h2>Findings</h2>
       ${review.findings.map((f) => `<article class="review-finding"><code>${esc(f.path)}:${f.line}</code>${findingMarkup(f, esc)}
-        <div class="header-actions"><label class="review-check"><input type="checkbox" name="finding" value="${f.id}"> Select finding</label><button class="btn small" type="submit" name="single" value="${f.id}" data-pending="Generating…">Generate fix</button></div></article>`).join("") || '<p>No actionable findings were returned for the inspected files.</p>'}
-      ${alert}${review.findings.length ? '<button class="btn primary" type="submit" data-pending="Generating proposal…">Generate fixes for selection</button>' : ""}
+        <div class="header-actions"><label class="review-check"><input type="checkbox" name="finding" value="${f.id}"> Select finding</label><button class="btn small" type="submit" name="single" value="${f.id}" data-pending="Generating…">Generate fix</button></div></article>`).join("") || '<p>No findings.</p>'}
+      ${alert}${review.findings.length ? '<button class="btn primary" type="submit" data-pending="Generating proposal…">Fix selected</button>' : ""}
     </form>`}
     <div id="proposal-view"></div>`;
   if (review.publication) return;
@@ -170,22 +204,22 @@ export function repositoryReport(root, review, { esc }) {
 }
 
 function prLink(publication, esc) {
-  return `<p class="notice">Pull request created on <code>${esc(publication.branch)}</code>. <a href="${esc(publication.url)}" target="_blank" rel="noopener noreferrer">Open pull request ↗</a></p>`;
+  return `<p class="notice">PR created ? <code>${esc(publication.branch)}</code>. <a href="${esc(publication.url)}" target="_blank" rel="noopener noreferrer">Open pull request ↗</a></p>`;
 }
 
 function showProposal(root, review, proposal, esc) {
   const remembered = connection?.repository === review.repo.repository;
   root.innerHTML = `<form class="workspace review-workspace" method="post">
-    <h2>Review changes</h2><p class="muted">${esc(proposal.limitations)} Regenerate from the findings above to get another proposal.</p>
+    <h2>Review changes</h2><p class="muted">${esc(proposal.limitations)}</p>
     ${proposal.changes.map((change) => `<article class="review-finding">
       <label class="review-check"><input type="checkbox" name="path" value="${esc(change.path)}"> Include <code>${esc(change.path)}</code></label>
       <p>${esc(change.explanation)} ${esc(change.benefit)}</p><small class="muted">${esc(change.validation)}</small>
       <pre class="review-diff" tabindex="0" aria-label="Unified diff for ${esc(change.path)}">${change.diff.map((line) => `<span class="${line.startsWith("+") && !line.startsWith("+++") ? "added" : line.startsWith("-") && !line.startsWith("---") ? "removed" : ""}">${esc(line.replace(/\r?\n$/, ""))}</span>`).join("")}</pre>
-      <details class="review-details"><summary>Full before and after</summary><div class="two-col"><div><h3>Before</h3><pre class="review-source" tabindex="0">${esc(change.before)}</pre></div><div><h3>After</h3><pre class="review-source" tabindex="0">${esc(change.content)}</pre></div></div></details>
+      <details class="review-details"><summary>Before / after</summary><div class="two-col"><div><h3>Before</h3><pre class="review-source" tabindex="0">${esc(change.before)}</pre></div><div><h3>After</h3><pre class="review-source" tabindex="0">${esc(change.content)}</pre></div></div></details>
     </article>`).join("")}
-    <p class="muted">${remembered ? "Using the connected token. Enter a replacement if it has expired." : "Reconnect for publishing by entering a GitHub token for this repository."}</p>
+    <p class="muted">${remembered ? "Connected token in use." : "Enter your token to publish."}</p>
     ${tokenField("publish-token", !remembered)}
-    <label class="review-check"><input name="approved" type="checkbox" required> I reviewed and approve the selected file changes for a GitHub pull request.</label>
+    <label class="review-check"><input name="approved" type="checkbox" required> I approve the selected changes for a PR.</label>
     ${alert}<button type="submit" class="btn primary" data-pending="Creating pull request…">Approve &amp; Create PR</button>
   </form>`;
   const form = root.querySelector("form");
@@ -205,20 +239,28 @@ function showProposal(root, review, proposal, esc) {
   });
 }
 
-export function websiteForm(root, projects, params, { esc, navigate }) {
+export function websiteForm(root, projects, params, { esc, navigate, createProject }) {
   root.innerHTML = `<form class="workspace review-workspace" method="post">
-    <h2>Analyze a deployed website</h2>
-    ${projectField(projects, params.get("project"), esc)}
+    <h1>Live Website Review</h1>
     <div class="field"><label for="website-url">Website URL</label><input type="url" name="url" id="website-url" placeholder="https://example.com/" maxlength="1000" required></div>
-    <details class="review-details"><summary>Add up to two pages from the same origin</summary>
+    <details class="review-details"><summary>More pages (optional)</summary>
+      <p class="muted">Same website only.</p>
       <div class="field"><label for="website-extra-1">Additional page URL</label><input type="url" name="url" id="website-extra-1" maxlength="1000"></div>
       <div class="field"><label for="website-extra-2">Additional page URL</label><input type="url" name="url" id="website-extra-2" maxlength="1000"></div>
     </details>
-    <p class="muted">Captures at 1440 × 900 and 390 × 844. Long pages are limited to two viewport sections per device.</p>
-    <label class="review-check"><input name="share" type="checkbox" required> Allow Browserless to render these public pages and send the captures and visible page details to DeepSeek.</label>
-    ${alert}<div class="header-actions"><button class="btn primary" type="submit" data-pending="Capturing and reviewing…">Analyze website</button><a class="btn" data-nav href="/audit/new?kind=design${params.get("project") ? "&project=" + encodeURIComponent(params.get("project")) : ""}">Upload screenshots manually</a></div>
+    ${projectField(projects, params.get("project"), esc)}
+    <label class="review-check"><input name="share" type="checkbox" required> Allow Browserless capture and send screenshots and page details to DeepSeek.</label>
+    ${alert}<div class="header-actions"><button class="btn primary" type="submit" data-pending="Capturing and reviewing…">Analyze website</button><a class="btn" data-nav data-manual-review href="/audit/new?kind=design">Upload a screenshot</a></div>
   </form>`;
   const form = root.querySelector("form");
+  connectProjectField(form, projects, createProject);
+  const fallback = form.querySelector("[data-manual-review]");
+  const updateFallback = () => {
+    const id = form.elements.project.value;
+    fallback.href = "/audit/new?kind=design" + (id ? "&project=" + encodeURIComponent(id) : "");
+  };
+  form.elements.project.addEventListener("change", updateFallback);
+  updateFallback();
   submit(form, async () => {
     const result = await post(`/api/v1/projects/${form.elements.project.value}/website-review`, {
       urls: selected(form, "url").map((url) => url.trim()).filter(Boolean), share_capture: form.elements.share.checked,
@@ -229,10 +271,13 @@ export function websiteForm(root, projects, params, { esc, navigate }) {
 
 export function websiteReport(root, review, { esc }) {
   root.innerHTML = `<div class="back-row"><a data-nav href="/projects/${review.project_id}">← Project history</a></div>
-    <div class="page-title-row"><div><span class="eyebrow">Live Website Review</span><h1 class="wrap">${esc(new URL(review.pages[0]).hostname)}</h1><p>Design review score <strong class="audit-score">${review.score}</strong> / 100</p></div>
-      <a class="btn" data-nav href="/audit/new?workflow=repository&project=${review.project_id}&website=${review.id}">Connect repository for fixes</a></div>
-    <p class="notice">${esc(review.summary)} Review the deployed site again after applying changes to verify their visual effect.</p>
-    ${review.pages.map((url, index) => `<section class="workspace review-workspace"><h2 class="wrap">${esc(url)}</h2><div class="review-captures">
+    <div class="page-title-row"><div><span class="eyebrow">Live Website Review</span><h1 class="wrap">${esc(new URL(review.pages[0]).hostname)}</h1><p>Design review score <strong class="audit-score">${review.score}</strong> / 5</p></div>
+      <a class="btn" data-nav href="/audit/new?workflow=repository&project=${review.project_id}&website=${review.id}">Connect repository</a></div>
+    <p class="notice">${esc(review.summary)}</p>
+    ${review.pages.map((url, index) => `<section class="workspace review-workspace"><h2 class="wrap">${esc(url)}</h2>
+      <h3>Findings</h3>
+      ${review.findings.filter((f) => f.page === index + 1).map((f) => `<article class="review-finding"><p class="muted">${esc(f.viewport)} · ${esc(f.section)}</p>${findingMarkup(f, esc)}</article>`).join("") || "<p>No findings.</p>"}
+      <details class="review-details"><summary>Desktop / mobile screenshots</summary><div class="review-captures">
       ${review.captures.slice(index * 2, index * 2 + 2).map((capture) => {
         const mobile = capture.viewport === "mobile";
         const height = mobile ? 844 : 900;
@@ -241,8 +286,6 @@ export function websiteReport(root, review, { esc }) {
           <p class="muted">DOM width ${capture.scroll_width}px · Height ${capture.page_height}px${capture.scroll_width > width ? " · Document wider than viewport" : ""}</p>
           ${capture.page_height > height * capture.screenshots.length ? '<small>Capture ends before the bottom of this page.</small>' : ""}
           ${capture.screenshots.map((image, i) => `<img class="review-capture" loading="lazy" src="${esc(image)}" alt="${capture.viewport} screenshot, section ${i + 1}">`).join("")}</section>`;
-      }).join("")}</div>
-      <h3>AI visual findings</h3>
-      ${review.findings.filter((f) => f.page === index + 1).map((f) => `<article class="review-finding"><p class="muted">${esc(f.viewport)} · ${esc(f.section)}</p>${findingMarkup(f, esc)}</article>`).join("") || "<p>No visual findings returned for this page.</p>"}
+      }).join("")}</div></details>
     </section>`).join("")}`;
 }

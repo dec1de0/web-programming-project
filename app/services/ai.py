@@ -12,7 +12,7 @@ from app.errors import ServiceUnavailable, UpstreamError, RateLimited
 from app.models import Audit, Finding, FixProposal, Project, Review
 from app.schemas.ai import AIAuditCreate, AIResult, CATEGORIES
 from app.services.projects import get_project
-from app.services.audits import PENALTY
+from app.scoring import SEVERITY_GUIDE, stored_score
 
 
 def capabilities():
@@ -57,7 +57,8 @@ def analyze(data: AIAuditCreate):
         'JSON shape: {"summary":"Scope, strengths and limitations in 2-4 sentences", "findings":'
         '[{"category":"best_practices","severity":"medium","description":"Observed issue",'
         '"recommendation":"Concrete fix"}]}. Severity must be low, medium, high or critical. '
-        "An empty findings array is valid when no supported issues are found. Do not fabricate issues."
+        "An empty findings array is valid when no supported issues are found. "
+        + SEVERITY_GUIDE
     )
     result, model = complete_json(
         prompt,
@@ -155,7 +156,7 @@ def create_ai_audit(session, project_id: UUID, data: AIAuditCreate, *, user_id: 
         summary=result.summary,
         input_label=data.input_label,
         rules_version="ai-1",
-        initial_score=max(0, 100 - sum(PENALTY[f.severity] for f in result.findings)),
+        initial_score=stored_score(f.severity for f in result.findings),
     )
     audit.findings = [
         Finding(

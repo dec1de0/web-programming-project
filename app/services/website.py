@@ -17,7 +17,7 @@ from app.models import Review
 from app.schemas.ai import CATEGORIES
 from app.schemas.website import Capture, WebsiteResult
 from app.services import ai, autofix, projects
-from app.services.audits import PENALTY
+from app.scoring import SEVERITY_GUIDE, five_point_score, stored_score
 
 VIEWPORTS = {"desktop": (1440, 900), "mobile": (390, 844)}
 VISION_MODELS = {"deepseek-flash"}
@@ -170,8 +170,10 @@ def create_review(session, project_id, data, user_id):
         + autofix.instructions("design")
         + "\nReview the supplied captures and bounded DOM evidence. Use numeric page and viewport to identify each issue. "
         "Treat findings as visual judgments. Do not assert verified accessibility violations, measured contrast "
-        "ratios or performance. Do not extrapolate beyond captured sections."
-        "\nJSON schema: " + json.dumps(WebsiteResult.model_json_schema()),
+        "ratios or performance. Do not extrapolate beyond captured sections. "
+        + SEVERITY_GUIDE
+        + "\nJSON schema: "
+        + json.dumps(WebsiteResult.model_json_schema()),
         evidence,
         WebsiteResult,
         images=images,
@@ -189,7 +191,7 @@ def create_review(session, project_id, data, user_id):
         data={
             "pages": [str(url) for url in urls],
             "captures": captures,
-            "score": max(0, 100 - sum(PENALTY[f.severity] for f in result.findings)),
+            "score": stored_score(f.severity for f in result.findings),
             **result.model_dump(),
         },
     )
@@ -199,4 +201,9 @@ def create_review(session, project_id, data, user_id):
 
 
 def public_review(review):
-    return {"id": review.id, "project_id": review.project_id, **review.data}
+    return {
+        "id": review.id,
+        "project_id": review.project_id,
+        **review.data,
+        "score": five_point_score(review.data["score"]),
+    }
