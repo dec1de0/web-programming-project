@@ -45,15 +45,28 @@ def create_app(url: str | None = None) -> FastAPI:
 
     @application.middleware("http")
     async def request_limits(request, call_next):
-        if request.url.path.endswith("/ai-audits") and request.method == "POST":
+        manual_ai = request.url.path.endswith("/ai-audits")
+        review_request = request.url.path.endswith(
+            (
+                "/github/connect",
+                "/repository-review",
+                "/generate-fixes",
+                "/publish",
+                "/website-review",
+            )
+        )
+        if (manual_ai or review_request) and request.method == "POST":
+            limit = 3 * 1024 * 1024 if manual_ai else 64 * 1024
             chunks, size = [], 0
             async for chunk in request.stream():
                 size += len(chunk)
-                if size > 3 * 1024 * 1024:
+                if size > limit:
                     return JSONResponse(
                         status_code=413,
                         content={
                             "detail": "Submission too large. Use an image up to 2 MiB."
+                            if manual_ai
+                            else "Review request exceeds 64 KiB."
                         },
                     )
                 chunks.append(chunk)

@@ -9,10 +9,10 @@ import httpx
 from pydantic import ValidationError
 from sqlalchemy import func, select, text
 from app.errors import ServiceUnavailable, UpstreamError, RateLimited
-from app.models import Audit, Finding, Project
+from app.models import Audit, Finding, FixProposal, Project, Review
 from app.schemas.ai import AIAuditCreate, AIResult, CATEGORIES
 from app.services.projects import get_project
-from app.services.audits import PENALTY
+from app.scoring import SEVERITY_GUIDE, stored_score
 
 
 def capabilities():
@@ -40,12 +40,6 @@ async def _bounded_request(payload, key):
 
 
 def analyze(data: AIAuditCreate):
-    key = os.getenv("DEEPSEEK_API_KEY", "").strip()
-    if not key:
-        raise ServiceUnavailable(
-            "AI analysis is not configured yet. Try a basic check or contact the site owner.",
-            code="ai_not_configured",
-        )
     model = os.getenv(
         "DEEPSEEK_VISION_MODEL" if data.screenshot else "DEEPSEEK_MODEL",
         "deepseek-flash",
@@ -63,22 +57,42 @@ def analyze(data: AIAuditCreate):
         'JSON shape: {"summary":"Scope, strengths and limitations in 2-4 sentences", "findings":'
         '[{"category":"best_practices","severity":"medium","description":"Observed issue",'
         '"recommendation":"Concrete fix"}]}. Severity must be low, medium, high or critical. '
-        "An empty findings array is valid when no supported issues are found. Do not fabricate issues."
+        "An empty findings array is valid when no supported issues are found. "
+        + SEVERITY_GUIDE
     )
+    result, model = complete_json(
+        prompt,
+        {"language": data.language, "context": data.context, "source": data.source},
+        AIResult,
+        images=[data.screenshot] if data.screenshot else (),
+        model=model,
+    )
+    if any(f.category not in categories for f in result.findings):
+        raise UpstreamError(
+            "The AI returned an invalid report.", code="ai_invalid_response"
+        )
+    return result, model
+
+
+def complete_json(
+    prompt, data, schema, *, images=(), model=None, max_tokens=4500, timeout=85
+):
+    key = os.getenv("DEEPSEEK_API_KEY", "").strip()
+    if not key:
+        raise ServiceUnavailable(
+            "AI analysis is not configured yet. Try a basic check or contact the site owner.",
+            code="ai_not_configured",
+        )
+    model = model or os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
     content = [
         {
             "type": "text",
-            "text": json.dumps(
-                {
-                    "language": data.language,
-                    "context": data.context,
-                    "source": data.source,
-                }
-            ),
+            "text": json.dumps(data, ensure_ascii=False),
         }
     ]
-    if data.screenshot:
-        content.append({"type": "image_url", "image_url": {"url": data.screenshot}})
+    content.extend(
+        {"type": "image_url", "image_url": {"url": image}} for image in images
+    )
     payload = {
         "model": model,
         "messages": [
@@ -87,11 +101,13 @@ def analyze(data: AIAuditCreate):
         ],
         "response_format": {"type": "json_object"},
         "thinking": {"type": "disabled"},
-        "max_tokens": 4500,
+        "max_tokens": max_tokens,
         "stream": False,
     }
     try:
-        response = asyncio.run(_bounded_request(payload, key))
+        response = asyncio.run(
+            asyncio.wait_for(_bounded_request(payload, key), timeout)
+        )
     except (httpx.HTTPError, asyncio.TimeoutError):
         raise UpstreamError(
             "DeepSeek did not respond in time. Your submission was not saved as an audit. Please try again.",
@@ -116,9 +132,7 @@ def analyze(data: AIAuditCreate):
         choice = response.json()["choices"][0]
         if not isinstance(choice, dict) or choice.get("finish_reason") != "stop":
             raise ValueError("Incomplete response")
-        result = AIResult.model_validate_json(choice["message"]["content"])
-        if any(f.category not in categories for f in result.findings):
-            raise ValueError("Unexpected category")
+        result = schema.model_validate_json(choice["message"]["content"])
     except (ValueError, KeyError, IndexError, TypeError, ValidationError):
         raise UpstreamError(
             "The AI returned an incomplete or invalid report. Please try again.",
@@ -130,35 +144,7 @@ def analyze(data: AIAuditCreate):
 def create_ai_audit(session, project_id: UUID, data: AIAuditCreate, *, user_id: UUID):
     # Ownership is checked before any paid provider call.
     get_project(session, project_id, user_id=user_id)
-    if not capabilities()["ai_available"]:
-        raise ServiceUnavailable(
-            "AI analysis is not configured yet. Try a basic check or contact the site owner.",
-            code="ai_not_configured",
-        )
-    # PostgreSQL advisory lock works across processes/instances, unlike an in-memory limiter.
-    lock_id = user_id.int & ((1 << 63) - 1)
-    if not session.scalar(
-        text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": lock_id}
-    ):
-        raise RateLimited(
-            "An analysis is already running for your account. Please wait for it to finish.",
-            code="analysis_running",
-        )
-    recent = session.scalar(
-        select(func.count())
-        .select_from(Audit)
-        .join(Audit.project)
-        .where(
-            Project.owner_id == user_id,
-            Audit.analyzer == "deepseek",
-            Audit.created_at >= datetime.now(timezone.utc) - timedelta(hours=1),
-        )
-    )
-    if recent >= 10:
-        raise RateLimited(
-            "You have reached 10 AI audits this hour. Please try again later.",
-            code="audit_limit",
-        )
+    reserve_analysis(session, user_id)
     result, model = analyze(data)
     # Recheck and lock before persisting, in case the project was deleted during inference.
     get_project(session, project_id, user_id=user_id, lock=True)
@@ -170,7 +156,7 @@ def create_ai_audit(session, project_id: UUID, data: AIAuditCreate, *, user_id: 
         summary=result.summary,
         input_label=data.input_label,
         rules_version="ai-1",
-        initial_score=max(0, 100 - sum(PENALTY[f.severity] for f in result.findings)),
+        initial_score=stored_score(f.severity for f in result.findings),
     )
     audit.findings = [
         Finding(
@@ -185,3 +171,49 @@ def create_ai_audit(session, project_id: UUID, data: AIAuditCreate, *, user_id: 
     session.add(audit)
     session.flush()
     return audit
+
+
+def reserve_analysis(session, user_id):
+    if not capabilities()["ai_available"]:
+        raise ServiceUnavailable(
+            "AI analysis is not configured yet. Try a basic check or contact the site owner.",
+            code="ai_not_configured",
+        )
+    # PostgreSQL advisory lock works across processes/instances, unlike an in-memory limiter.
+    lock_id = user_id.int & ((1 << 63) - 1)
+    if not session.scalar(
+        text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": lock_id}
+    ):
+        raise RateLimited(
+            "An analysis is already running for your account. Please wait for it to finish.",
+            code="analysis_running",
+        )
+    since = datetime.now(timezone.utc) - timedelta(hours=1)
+    recent = session.scalar(
+        select(func.count())
+        .select_from(Audit)
+        .join(Audit.project)
+        .where(
+            Project.owner_id == user_id,
+            Audit.analyzer == "deepseek",
+            Audit.created_at >= since,
+        )
+    )
+    reviews = session.scalar(
+        select(func.count())
+        .select_from(Review)
+        .join(Project, Review.project_id == Project.id)
+        .where(Project.owner_id == user_id, Review.created_at >= since)
+    )
+    proposals = session.scalar(
+        select(func.count())
+        .select_from(FixProposal)
+        .join(Review)
+        .join(Project, Review.project_id == Project.id)
+        .where(Project.owner_id == user_id, FixProposal.created_at >= since)
+    )
+    if recent + reviews + proposals >= 10:
+        raise RateLimited(
+            "You have reached 10 AI audits this hour. Please try again later.",
+            code="audit_limit",
+        )

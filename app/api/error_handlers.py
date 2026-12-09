@@ -20,9 +20,25 @@ def register_error_handlers(app: FastAPI) -> None:
         if request.url.path in {
             "/auth/register",
             "/auth/login",
-        } or request.url.path.endswith("/ai-audits"):
+        } or request.url.path.endswith(
+            (
+                "/ai-audits",
+                "/github/connect",
+                "/repository-review",
+                "/generate-fixes",
+                "/publish",
+                "/website-review",
+            )
+        ):
             errors = [
-                {"loc": e["loc"], "msg": e["msg"], "type": e["type"]}
+                {
+                    # An unknown field name is supplied by the caller and could contain a secret.
+                    "loc": e["loc"][:-1]
+                    if e["type"] == "extra_forbidden"
+                    else e["loc"],
+                    "msg": e["msg"],
+                    "type": e["type"],
+                }
                 for e in exc.errors()
             ]
             return JSONResponse(status_code=422, content={"detail": errors})

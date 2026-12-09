@@ -5,7 +5,8 @@ from app.errors import ResourceConflict, ResourceNotFound
 from app.models import Finding
 from app.schemas.audits import ReportRead
 from app.schemas.findings import FindingList, FindingRead, FindingUpdate
-from app.services.audits import PENALTY, get_audit
+from app.scoring import SCORE_RULE, five_point_score, stored_score
+from app.services.audits import get_audit
 from app.schemas.ai import CATEGORIES
 
 
@@ -36,7 +37,7 @@ def update_finding(
     finding_id: UUID,
     data: FindingUpdate,
     *,
-    user_id: UUID
+    user_id: UUID,
 ):
     get_audit(session, audit_id, user_id=user_id)
     finding = session.scalar(
@@ -69,15 +70,13 @@ def get_report(session: Session, audit_id: UUID, *, user_id: UUID):
     return ReportRead(
         audit_id=audit_id,
         kind=audit.kind,
-        initial_score=audit.initial_score,
-        current_score=max(0, 100 - sum(PENALTY[f.severity] for f in opened)),
+        initial_score=five_point_score(audit.initial_score),
+        current_score=five_point_score(stored_score(f.severity for f in opened)),
         open_count=len(opened),
         resolved_count=len(findings) - len(opened),
         category_scores={
-            category: max(
-                0,
-                100
-                - sum(PENALTY[f.severity] for f in opened if f.category == category),
+            category: five_point_score(
+                stored_score(f.severity for f in opened if f.category == category)
             )
             for category in (
                 CATEGORIES[audit.kind]
@@ -89,5 +88,5 @@ def get_report(session: Session, audit_id: UUID, *, user_id: UUID):
                 )
             )
         },
-        score_rule="100 minus 5/10/20/30 points per low/medium/high/critical finding",
+        score_rule=SCORE_RULE,
     )

@@ -1,0 +1,1 @@
+Look for unsafe input handling, broken access controls, insecure use of secrets and dangerous defaults. Explain the vulnerable code and give defensive remediation. Do not provide exploit payloads, reproduction commands or attack workflows.

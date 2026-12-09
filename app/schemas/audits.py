@@ -2,9 +2,12 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field
+from pydantic import BeforeValidator, ConfigDict, Field
 
+from app.scoring import five_point_score
 from app.schemas.common import RequestSchema
+
+Grade = Annotated[float, Field(ge=0, le=5)]
 
 
 class CodeAuditCreate(RequestSchema):
@@ -45,7 +48,7 @@ class AuditRead(RequestSchema):
     input_label: str = ""
     rules_version: str
     created_at: datetime
-    initial_score: int = Field(ge=0, le=100)
+    initial_score: Annotated[Grade, BeforeValidator(five_point_score)]
 
 
 class AuditList(RequestSchema):
@@ -58,9 +61,9 @@ class AuditList(RequestSchema):
 class ReportRead(RequestSchema):
     audit_id: UUID
     kind: Literal["code", "design"]
-    initial_score: int
-    current_score: int
+    initial_score: Grade
+    current_score: Grade
     open_count: int
     resolved_count: int
-    category_scores: dict[str, int] = Field(default_factory=dict)
+    category_scores: dict[str, Grade] = Field(default_factory=dict)
     score_rule: str

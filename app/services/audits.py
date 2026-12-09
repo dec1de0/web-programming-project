@@ -4,14 +4,9 @@ from sqlalchemy.orm import Session
 from app.errors import ResourceNotFound
 from app.models import Audit, Finding, Project
 from app.schemas.audits import AuditList, AuditRead, CodeAuditCreate
-from app.services.analyzers import Issue, analyze_code, analyze_design
+from app.scoring import stored_score
+from app.services.analyzers import analyze_code, analyze_design
 from app.services.projects import get_project
-
-PENALTY = {"low": 5, "medium": 10, "high": 20, "critical": 30}
-
-
-def score(issues: list[Issue]) -> int:
-    return max(0, 100 - sum(PENALTY[issue[3]] for issue in issues))
 
 
 def get_audit(session: Session, audit_id: UUID, *, user_id: UUID):
@@ -36,7 +31,7 @@ def create_audit(session: Session, project_id: UUID, data, *, user_id: UUID):
     audit = Audit(
         project_id=project_id,
         kind=data.kind,
-        initial_score=score(issues),
+        initial_score=stored_score(issue[3] for issue in issues),
         summary="Rule-based checks on the supplied input. This is not a complete security or accessibility audit.",
         input_label=data.input_label
         or ("Python source" if data.kind == "code" else "UI element specifications"),

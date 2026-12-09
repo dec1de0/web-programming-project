@@ -1,6 +1,10 @@
-from fastapi.testclient import TestClient
+from app.scoring import five_point_score, stored_score
 
-from app.main import create_app
+
+def test_score_scale_and_floor():
+    assert five_point_score(stored_score([])) == 5
+    assert five_point_score(stored_score(["high", "low"])) == 3.75
+    assert five_point_score(stored_score(["critical"] * 4)) == 0
 
 
 def test_project_crud_and_validation(client):
@@ -58,11 +62,12 @@ def test_code_audit_findings_report_and_cascade(client):
     )
     assert result.status_code == 201
     audit_id = result.json()["id"]
-    assert result.json()["initial_score"] == 60
-    assert client.get(base).json()["total"] == 1
+    assert result.json()["initial_score"] == 3
+    saved = client.get(base).json()
+    assert saved["total"] == 1 and saved["items"][0]["initial_score"] == 3
     assert client.get(base + "?kind=design").json()["total"] == 0
     assert client.get(base + "?kind=other").status_code == 422
-    assert client.get(f"/api/v1/audits/{audit_id}").status_code == 200
+    assert client.get(f"/api/v1/audits/{audit_id}").json()["initial_score"] == 3
     findings_url = f"/api/v1/audits/{audit_id}/findings"
     found = client.get(findings_url)
     assert found.status_code == 200 and found.json()["total"] == 2
@@ -88,9 +93,9 @@ def test_code_audit_findings_report_and_cascade(client):
         report["initial_score"],
         report["current_score"],
         report["resolved_count"],
-    ) == (60, 80, 1)
+    ) == (3, 4, 1)
     assert client.patch(finding_url, json={"status": "open"}).status_code == 200
-    assert client.get(f"/api/v1/audits/{audit_id}/report").json()["current_score"] == 60
+    assert client.get(f"/api/v1/audits/{audit_id}/report").json()["current_score"] == 3
     assert client.delete(f"/api/v1/projects/{project_id}").status_code == 204
     assert client.get(f"/api/v1/audits/{audit_id}").status_code == 404
     assert client.get(findings_url).status_code == 404
@@ -118,7 +123,7 @@ def test_design_audit_and_wrong_audit_finding(client):
         ],
     }
     audit = client.post(base, json=design)
-    assert audit.status_code == 201 and audit.json()["initial_score"] == 55
+    assert audit.status_code == 201 and audit.json()["initial_score"] == 2.75
     audit_id = audit.json()["id"]
     finding_id = client.get(f"/api/v1/audits/{audit_id}/findings").json()["items"][0][
         "id"
@@ -132,6 +137,6 @@ def test_design_audit_and_wrong_audit_finding(client):
         == 404
     )
     assert (
-        client.get(f"/api/v1/audits/{second_id}/report").json()["current_score"] == 100
+        client.get(f"/api/v1/audits/{second_id}/report").json()["current_score"] == 5
     )
     assert client.get("/api/v1/audits/not-a-uuid").status_code == 422

@@ -16,5 +16,7 @@ ROOT = Path(__file__).resolve().parent / "web"
 @router.get("/projects")
 @router.get("/projects/{project_id}")
 @router.get("/reports/{audit_id}")
+@router.get("/reviews/{review_id}")
+@router.get("/website-reviews/{review_id}")
 def frontend():
     return FileResponse(ROOT / "index.html", headers={"Cache-Control": "no-store"})

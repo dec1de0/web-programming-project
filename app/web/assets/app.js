@@ -1,9 +1,11 @@
 import { api, allItems, session, setSession, clearSession } from "./api.js";
-import { startMesh } from "./mesh.js";
+import { forgetRepository, repositoryForm, repositoryReport, websiteForm, websiteReport } from "./autofix.js";
 const app = document.querySelector("#app"),
   modal = document.querySelector("#modal");
 const icons = {
   code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-14-2 18"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><ellipse cx="12" cy="12" rx="4" ry="9"/>',
+  branch: '<circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><path d="M6 7v10m12-10a7 7 0 0 1-7 7H6"/>',
   image:
     '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.4"/><path d="m3 17 5-5 4 4 4-6 5 7"/>',
   arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
@@ -36,6 +38,11 @@ const esc = (value = "") =>
         c
       ],
   );
+const workflows = [
+  { key: "code", icon: "code", title: "Code Review", action: "Review code", hint: "Paste code or upload a file", href: "/audit/new?kind=code" },
+  { key: "website", icon: "globe", title: "Live Website Review", action: "Review a live site", hint: "Enter a page URL", href: "/audit/new?workflow=website" },
+  { key: "repository", icon: "branch", title: "Repository AutoFix", action: "Fix a GitHub repository", hint: "Review changes before opening a PR", href: "/audit/new?workflow=repository" },
+];
 const labels = {
   code_quality: "Code quality",
   security: "Security",
@@ -54,8 +61,7 @@ const categoryIcon = {
   usability: "person",
   accessibility: "person",
 };
-let cleanup = () => {},
-  routeVersion = 0,
+let routeVersion = 0,
   activeRun = null,
   draft = null,
   toastTimer;
@@ -80,12 +86,14 @@ function navigate(path, replace = false) {
 }
 function header() {
   const me = session()?.user;
-  return `<header class="header"><a class="brand" data-nav href="/" aria-label="BitRate home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>BITRATE</a><nav class="nav" aria-label="Main navigation">${me ? `<a data-nav href="/projects">Projects</a><a data-nav href="/audit/new" class="btn small">${icon("plus")} New audit</a><span class="avatar" title="${esc(me.username)}">${esc(me.username[0].toUpperCase())}</span><button class="btn square small" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button>` : `<a href="/#about" class="landing-nav">About</a><a href="/#features" class="landing-nav">Features</a><a data-nav href="/login">Log in</a><a data-nav href="/register" class="btn small">Get started</a>`}</nav></header>`;
+  const path = currentRoute();
+  return `<header class="header"><a class="brand" data-nav href="/" aria-label="BitRate home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>BitRate</a><nav class="nav" aria-label="Main navigation">${me ? `<a data-nav href="/projects" ${path.startsWith("/projects") ? 'aria-current="page"' : ""}>Projects</a><a data-nav href="/audit/new" class="btn small" aria-label="New review">${icon("plus")} New review</a><span class="avatar" title="${esc(me.username)}">${esc(me.username[0].toUpperCase())}</span><button class="btn square small" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button>` : `<a data-nav href="/login" ${path === "/login" ? 'aria-current="page"' : ""}>Log in</a><a data-nav href="/register" class="btn small">${path === "/" ? "Sign up" : "Get started"}</a>`}</nav></header>`;
 }
 function footer() {
-  return `<footer class="footer"><span>© ${new Date().getFullYear()} BitRate</span><span>Thoughtful reviews. Better products.</span><a href="/docs" target="_blank" rel="noopener">API documentation</a></footer>`;
+  return `<footer class="footer"><span>© ${new Date().getFullYear()} BitRate</span><a href="/docs" target="_blank" rel="noopener">API documentation ↗</a></footer>`;
 }
 function shell(content, classes = "") {
+  document.querySelector('meta[name="theme-color"]').content = classes === "home-shell" ? "#f7f7f3" : "#0b0c0d";
   app.innerHTML = `<div class="shell ${classes}">${header()}<main id="main" tabindex="-1">${content}</main>${footer()}</div>`;
 }
 function loading(message = "Loading your workspace…") {
@@ -104,10 +112,6 @@ function showError(form, error) {
     el.textContent = error.message || error;
     el.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
-}
-function mountMesh(animated = false) {
-  const c = document.querySelector("canvas.mesh");
-  if (c) cleanup = startMesh(c, animated);
 }
 function busy(form, flag) {
   form.querySelectorAll("button[type=submit]").forEach((b) => {
@@ -133,8 +137,6 @@ function currentRoute() {
   return location.pathname.replace(/\/$/, "") || "/";
 }
 async function render() {
-  cleanup();
-  cleanup = () => {};
   const version = ++routeVersion,
     path = currentRoute();
   if (path !== "/" && path !== "/login" && path !== "/register" && !session()) {
@@ -157,6 +159,14 @@ async function render() {
       return await projectPage(path.split("/")[2], version);
     if (path.startsWith("/reports/"))
       return await reportPage(path.split("/")[2], version);
+    if (/^\/(reviews|website-reviews)\/[^/]+$/.test(path)) {
+      loading();
+      const review = await api("/api/v1" + path);
+      if (version !== routeVersion) return;
+      shell('<section class="page" id="review-page"></section>');
+      const report = path.startsWith("/reviews/") ? repositoryReport : websiteReport;
+      return report(document.querySelector("#review-page"), review, { esc });
+    }
     routeError({
       status: 404,
       message: "Check the link or return to your projects.",
@@ -166,21 +176,33 @@ async function render() {
   }
 }
 function home() {
+  const methods = [
+    ...workflows,
+    { action: "Review a screenshot", hint: "Upload an image or check a UI element", icon: "image", href: "/audit/new?kind=design" },
+  ];
   shell(
-    `<section class="hero"><canvas class="mesh hero-mesh" aria-hidden="true"></canvas><div class="hero-copy"><span class="pill">${icon("spark")} A second set of eyes</span><h1>Your work,<br><em>only sharper.</em></h1><p class="subtext">A clearer view of your code and design.<br>Know what to fix. Know what to build next.</p><a class="btn primary" data-nav href="/audit/new">Start analyzing ${icon("arrow")}</a></div><div class="hero-caption"><span>${icon("shield")} Built for the way you build</span><span>Code & design, independently reviewed</span></div></section><section id="features" class="feature-section"><div><p class="eyebrow">Clarity before you ship</p><h2 style="margin-top:16px">Two perspectives.<br>One better product.</h2></div><article>${icon("code")}<h3>Look beneath the surface.</h3><p>Review your source for security risks, readability and maintainability. Turn observations into concrete next steps.</p></article><article>${icon("image")}<h3>Make every interaction count.</h3><p>Get a fresh perspective on visual hierarchy, usability and accessibility from a screenshot or your HTML and CSS.</p></article></section><section id="about" class="about-section"><span class="eyebrow">Meet BitRate</span><h2 style="margin-top:16px">Build fast. Review thoughtfully.</h2><p>BitRate brings code and design reviews into one focused workspace. Keep a history of your audits, work through actionable findings and see your progress. Choose an AI review with DeepSeek or start with focused, rule-based checks.</p><p>Reviews cover the material you submit. They are a starting point for human judgement, not a guarantee that a product is secure or accessible.</p></section>`,
+    `<section class="launch" aria-labelledby="home-title">
+      <h1 id="home-title">Start a review</h1>
+      <nav class="workflow-list" aria-label="Choose what to review">
+        ${methods.map((method) => `<a class="workflow-row" data-nav href="${method.href}">${icon(method.icon)}<span><strong>${method.action}</strong><small>${method.hint}</small></span>${icon("chevron")}</a>`).join("")}
+      </nav>
+    </section>`,
+    "home-shell",
   );
-  mountMesh();
 }
 function authPage(register) {
   if (session()) return navigate("/projects", true);
+  const nextReview = sessionStorage.getItem("bitrate.next") || "";
+  const destination = workflows.find((flow) => nextReview === flow.href || nextReview.startsWith(flow.href + "&"));
   shell(
-    `<section class="auth-layout"><div class="auth-art"><span class="pill">${icon("spark")} Your next iteration</span><h1>A little clarity.<br>A better build.</h1><p>Your projects, your reviews, your next breakthrough.</p><canvas class="mesh" aria-hidden="true"></canvas></div><form id="auth-form" class="auth-form"><span class="eyebrow">${register ? "Start something better" : "Your workspace awaits"}</span><h2 style="margin-top:12px">${register ? "Create your account." : "Welcome back."}</h2><p class="intro">${register ? "A place for all your code and design reviews." : "Sign in to pick up where you left off."}</p><div class="field"><label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="3" maxlength="50" pattern="[a-zA-Z0-9_.-]+" placeholder="Your username" required>${register ? "<small>3–50 letters, numbers, dots, hyphens or underscores.</small>" : ""}</div><div class="field"><label for="password">Password</label><div class="password-wrap"><input id="password" name="password" type="password" autocomplete="${register ? "new-password" : "current-password"}" minlength="8" maxlength="128" placeholder="At least 8 characters" required><button type="button" id="show-password" class="inline-btn">Show</button></div></div><div class="error" role="alert"></div><button type="submit" class="btn primary" data-label="${register ? "Create account" : "Log in"}">${register ? "Create account" : "Log in"}</button><p class="auth-switch">${register ? 'Already have an account? <a data-nav href="/login">Log in</a>' : 'New to BitRate? <a data-nav href="/register">Create an account</a>'}</p></form></section>`,
+    `<section class="auth-layout"><form id="auth-form" class="auth-form"><h1>${register ? "Create an account" : "Log in"}</h1>${destination ? `<p class="intro">Continue to ${destination.title}</p>` : ""}<div class="field"><label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="3" maxlength="50" pattern="[a-zA-Z0-9_.-]+" placeholder="Your username" required>${register ? "<small>3–50 letters, numbers, dots, hyphens or underscores.</small>" : ""}</div><div class="field"><label for="password">Password</label><div class="password-wrap"><input id="password" name="password" type="password" autocomplete="${register ? "new-password" : "current-password"}" minlength="8" maxlength="128" placeholder="At least 8 characters" required><button type="button" id="show-password" class="inline-btn" aria-controls="password" aria-pressed="false">Show</button></div></div><div class="error" role="alert"></div><button type="submit" class="btn primary" data-label="${register ? "Create account" : "Log in"}">${register ? "Create account" : "Log in"}</button><p class="auth-switch">${register ? '<a data-nav href="/login">Log in</a>' : '<a data-nav href="/register">Create an account</a>'}</p></form></section>`,
   );
-  mountMesh();
   document.querySelector("#show-password").onclick = (e) => {
     const input = document.querySelector("#password");
     input.type = input.type === "password" ? "text" : "password";
-    e.target.textContent = input.type === "password" ? "Show" : "Hide";
+    const visible = input.type === "text";
+    e.currentTarget.textContent = visible ? "Hide" : "Show";
+    e.currentTarget.setAttribute("aria-pressed", String(visible));
   };
   document.querySelector("#auth-form").onsubmit = async (e) => {
     e.preventDefault();
@@ -232,26 +254,45 @@ async function newAudit(version) {
   if (version !== routeVersion) return;
   const params = new URLSearchParams(location.search),
     chosen = params.get("kind");
+  const project = params.get("project");
+  const projectQuery = project ? "&project=" + encodeURIComponent(project) : "";
+  const current = workflows.find((flow) => flow.key === params.get("workflow"))?.key || (chosen === "design" ? "design" : "code");
   shell(
-    `<section class="page"><div class="back-row"><a data-nav href="/projects">${icon("back")} Your projects</a></div><div class="page-heading"><span class="eyebrow">Pick a perspective</span><h1>What do you want<br>to check?</h1><p>A focused review starts with the right lens.</p></div><div class="modes"><button class="mode code" id="mode-code" aria-pressed="false"><span class="mode-icon">${icon("code")}</span><h2>Code Quality</h2><p>Safer code. Clearer structure.<br>Fewer surprises.</p><span class="mode-go">${icon("arrow")}</span></button><button class="mode design" id="mode-design" aria-pressed="false"><span class="mode-icon">${icon("image")}</span><h2>Design Quality</h2><p>Considered visuals.<br>Better experiences.</p><span class="mode-go">${icon("arrow")}</span></button></div><p class="mode-note">Two independent reviews. Actionable insights for each.</p><div id="submission"></div></section>`,
+    `<section class="page review-start">
+      ${project ? `<div class="back-row"><a data-nav href="/projects/${encodeURIComponent(project)}">${icon("back")} Project history</a></div>` : ""}
+      <div class="review-layout">
+        <nav class="review-nav" aria-label="Review workflows">
+          ${workflows.map((flow) => `<a class="review-choice" data-nav href="${flow.href}${projectQuery}" ${current === flow.key ? 'aria-current="page"' : ""}>${icon(flow.icon)}<span><strong>${flow.title}</strong></span>${icon("chevron")}</a>`).join("")}
+          <a class="review-choice manual-choice" data-nav href="/audit/new?kind=design${projectQuery}" ${current === "design" ? 'aria-current="page"' : ""}>${icon("image")}<span><strong>Manual Design Review</strong></span>${icon("chevron")}</a>
+        </nav>
+        <div id="submission"></div>
+      </div>
+    </section>`,
   );
-  function choose(kind) {
-    document.querySelectorAll(".mode").forEach((el) => {
-      el.classList.toggle("selected", el.id === `mode-${kind}`);
-      el.setAttribute("aria-pressed", String(el.id === `mode-${kind}`));
-    });
-    submission(kind, caps, projects, params);
-  }
-  document.querySelector("#mode-code").onclick = () => choose("code");
-  document.querySelector("#mode-design").onclick = () => choose("design");
-  if (["code", "design"].includes(chosen)) choose(chosen);
-  else if (draft) choose(draft.kind);
+  const root = document.querySelector("#submission");
+  const actions = { esc, navigate, createProject: (onCreated) => projectDialog(null, onCreated) };
+  if (current === "repository") return repositoryForm(root, projects, params, actions);
+  if (current === "website") return websiteForm(root, projects, params, actions);
+  submission(current, caps, projects, params);
 }
 function submission(kind, caps, projects, params) {
   const saved = draft?.kind === kind ? draft : null;
   const selected = saved?.project_id || params.get("project") || "";
   document.querySelector("#submission").innerHTML =
-    `<form id="audit-form" class="workspace"><div class="workspace-top"><h2>${kind === "code" ? "Let’s look at your code." : "Let’s look at your design."}</h2><span class="pill">${icon(kind === "code" ? "code" : "image")} ${kind} review</span></div>${!caps.ai_available ? '<div class="notice">AI reviews aren’t available yet. You can run a basic check now.</div>' : ""}<div class="two-col"><div class="field"><label for="project">Project</label><select id="project" name="project_id"><option value="">Create a new project</option>${projects.map((p) => `<option value="${p.id}" ${p.id === selected ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div><div class="field"><label for="engine">Review type</label><select id="engine" name="engine"><option value="ai" ${!caps.ai_available ? "disabled" : ""}>AI review · DeepSeek</option><option value="rules">Basic check · no AI</option></select></div></div><div class="field" id="new-project-field"><label for="project-name">New project name</label><input id="project-name" name="project_name" maxlength="100" placeholder="e.g. My portfolio" value="${esc(saved?.project_name || "")}" required></div><div id="input-fields"></div><div class="error" role="alert"></div><div class="form-bottom"><small id="privacy-note"></small><button type="submit" class="btn primary" data-label="Start analysis">Start analysis ${icon("spark")}</button></div></form>`;
+    `<form id="audit-form" class="workspace compact-audit">
+      <div class="workspace-top">
+        <h1>${kind === "code" ? "Code Review" : "Manual Design Review"}</h1>
+        <div class="audit-engine"><label for="engine">Analysis</label><select id="engine" name="engine"><option value="ai" ${!caps.ai_available ? "disabled" : ""}>AI review</option><option value="rules">Basic check</option></select></div>
+      </div>
+      <div id="input-fields"></div>
+      <div class="audit-project two-col">
+        <div class="field" ${projects.length ? "" : "hidden"}><label for="project">Save to project</label><select id="project" name="project_id"><option value="">Create a new project</option>${projects.map((p) => `<option value="${p.id}" ${p.id === selected ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>
+        <div class="field" id="new-project-field"><label for="project-name">Project name</label><input id="project-name" name="project_name" maxlength="100" placeholder="e.g. My portfolio" value="${esc(saved?.project_name || "")}" required></div>
+      </div>
+      <details class="audit-options" id="audit-options"><summary>Review settings</summary><div id="review-settings"></div></details>
+      <div class="error" role="alert"></div>
+      <div class="form-bottom"><small id="privacy-note"></small><button type="submit" class="btn primary" data-label="Start analysis">Start analysis ${icon("arrow")}</button></div>
+    </form>`;
   const form = document.querySelector("#audit-form"),
     engine = form.elements.engine,
     project = form.elements.project_id;
@@ -269,24 +310,28 @@ function submission(kind, caps, projects, params) {
   }
   project.onchange = projectChange;
   projectChange();
+  const savedInput = { ...saved };
   function inputs() {
     const isAI = engine.value === "ai";
-    document.querySelector("#privacy-note").textContent = isAI
-      ? "Your submitted code, image and context will be sent to DeepSeek for this review. BitRate saves the report, not the original submission."
-      : "Basic checks run on BitRate. Submitted code is inspected, never executed. Reports are private to your account.";
-    document.querySelector("#input-fields").innerHTML =
+    const privacyNote = document.querySelector("#privacy-note");
+    privacyNote.hidden = !isAI;
+    privacyNote.textContent = isAI ? "Sends your input to DeepSeek." : "";
+    const options = document.querySelector("#audit-options");
+    options.hidden = kind === "design" && !isAI;
+    document.querySelector("#review-settings").innerHTML =
       (kind === "code" || isAI
-        ? `<div class="two-col"><div class="field"><label for="input-label">Submission name</label><input name="input_label" id="input-label" maxlength="150" value="${esc(saved?.input_label || "")}" placeholder="${kind === "code" ? "e.g. checkout.py" : "e.g. Homepage desktop"}"></div>${kind === "code" ? `<div class="field"><label for="language">Language</label><select id="language" name="language">${(isAI ? ["auto", "Python", "JavaScript", "TypeScript", "HTML / CSS", "Java", "Go", "Other"] : ["Python"]).map((l) => `<option ${saved?.language === l ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : "<div></div>"}</div>`
+        ? `<div class="two-col"><div class="field"><label for="input-label">Submission name</label><input name="input_label" id="input-label" maxlength="150" value="${esc(savedInput.input_label || "")}" placeholder="${kind === "code" ? "e.g. checkout.py" : "e.g. Homepage desktop"}"></div>${kind === "code" ? `<div class="field"><label for="language">Language</label><select id="language" name="language">${(isAI ? ["auto", "Python", "JavaScript", "TypeScript", "HTML / CSS", "Java", "Go", "Other"] : ["Python"]).map((l) => `<option ${savedInput.language === l ? "selected" : ""}>${l}</option>`).join("")}</select></div>` : "<div></div>"}</div>`
         : "") +
+      (isAI
+        ? `<div class="field"><label for="context">Context (optional)</label><textarea id="context" name="context" maxlength="2000" rows="3" placeholder="What should we focus on?">${esc(savedInput.context || "")}</textarea></div>`
+        : "");
+    document.querySelector("#input-fields").innerHTML =
       (kind === "design" && isAI
         ? `<div class="field"><label for="screenshot">Screenshot</label><div class="upload-area">${icon("image")}<p>A fresh perspective on the interface you’ve built.</p><input type="file" id="screenshot" accept="image/png,image/jpeg,image/webp" aria-label="Upload design screenshot"><small>PNG, JPEG or WebP · up to 2 MiB</small><div id="preview"></div></div></div>`
         : "") +
       (kind === "code" || isAI
-        ? `<div class="field"><div class="field-label-row"><label for="source">${kind === "code" ? "Source code" : "HTML / CSS (optional if you upload a screenshot)"}</label><button class="inline-btn" id="example" type="button">Use example</button></div><textarea class="code" id="source" name="source" maxlength="${isAI ? 40000 : 50000}" spellcheck="false" placeholder="${kind === "code" ? "Paste your source code here…" : "Paste the HTML and CSS you want reviewed…"}" ${kind === "code" ? "required" : ""}>${esc(saved?.source || "")}</textarea>${kind === "code" ? '<label class="file-row"><span class="muted" style="font-size:.8rem">Or upload a source file</span><input type="file" id="code-file" accept=".py,.js,.ts,.tsx,.jsx,.html,.css,.java,.go,.txt,.rs,.php,.rb,.c,.cpp,.json" style="max-width:260px" aria-label="Upload source file"></label>' : ""}</div>`
-        : basicDesignFields()) +
-      (isAI
-        ? `<div class="field"><label for="context">What should we know? <span class="muted">Optional</span></label><textarea id="context" name="context" maxlength="2000" style="min-height:85px" placeholder="Describe the intended users, purpose, or an area you want us to focus on.">${esc(saved?.context || "")}</textarea></div>`
-        : "");
+        ? `<div class="field"><div class="field-label-row"><label for="source">${kind === "code" ? "Source code" : "HTML / CSS (optional if you upload a screenshot)"}</label><button class="inline-btn" id="example" type="button">Use example</button></div><textarea class="code" rows="5" id="source" name="source" maxlength="${isAI ? 40000 : 50000}" spellcheck="false" placeholder="${kind === "code" ? "Paste your source code here…" : "Paste the HTML and CSS you want reviewed…"}" ${kind === "code" ? "required" : ""}>${esc(savedInput.source || "")}</textarea>${kind === "code" ? '<input class="source-upload" type="file" id="code-file" accept=".py,.js,.ts,.tsx,.jsx,.html,.css,.java,.go,.txt,.rs,.php,.rb,.c,.cpp,.json" aria-label="Upload source file">' : ""}</div>`
+        : basicDesignFields());
     if (!isAI && kind === "design" && saved) {
       for (const name of [
         "element_kind",
@@ -394,11 +439,18 @@ function submission(kind, caps, projects, params) {
       await runAudit(values, projects);
     };
   }
-  engine.onchange = inputs;
+  engine.onchange = () => {
+    const current = Object.fromEntries(new FormData(form));
+    if (current.source !== undefined) savedInput.source = current.source;
+    if (current.input_label !== undefined) savedInput.input_label = current.input_label;
+    if (current.context !== undefined) savedInput.context = current.context;
+    if (current.language !== undefined) savedInput.language = current.language;
+    inputs();
+  };
   inputs();
 }
 function basicDesignFields() {
-  return `<p class="muted" style="font-size:.9rem;margin-bottom:22px">Check one UI element for labels, text contrast, font size and target size.</p><div class="two-col"><div class="field"><label for="element-kind">Element</label><select name="element_kind" id="element-kind"><option>button</option><option>input</option><option>link</option><option>text</option></select></div><div class="field"><label for="element-label">Visible label</label><input name="element_label" id="element-label" maxlength="200" placeholder="e.g. Continue"></div></div><div class="two-col"><div class="field"><label for="text-color">Text color</label><input id="text-color" name="text_color" type="color" value="#777777"></div><div class="field"><label for="background-color">Background color</label><input id="background-color" name="background_color" type="color" value="#ffffff"></div></div><div class="two-col"><div class="field"><label for="font-size">Font size (px)</label><input id="font-size" name="font_size" type="number" min="1" max="200" value="12" required></div><div class="two-col"><div class="field"><label for="width">Width (px)</label><input id="width" name="width" type="number" min="1" max="10000" value="30" required></div><div class="field"><label for="height">Height (px)</label><input id="height" name="height" type="number" min="1" max="10000" value="30" required></div></div></div>`;
+  return `<p class="muted" style="font-size:.9rem;margin-bottom:22px">Check one UI element.</p><div class="two-col"><div class="field"><label for="element-kind">Element</label><select name="element_kind" id="element-kind"><option>button</option><option>input</option><option>link</option><option>text</option></select></div><div class="field"><label for="element-label">Visible label</label><input name="element_label" id="element-label" maxlength="200" placeholder="e.g. Continue"></div></div><div class="two-col"><div class="field"><label for="text-color">Text color</label><input id="text-color" name="text_color" type="color" value="#777777"></div><div class="field"><label for="background-color">Background color</label><input id="background-color" name="background_color" type="color" value="#ffffff"></div></div><div class="two-col"><div class="field"><label for="font-size">Font size (px)</label><input id="font-size" name="font_size" type="number" min="1" max="200" value="12" required></div><div class="two-col"><div class="field"><label for="width">Width (px)</label><input id="width" name="width" type="number" min="1" max="10000" value="30" required></div><div class="field"><label for="height">Height (px)</label><input id="height" name="height" type="number" min="1" max="10000" value="30" required></div></div></div>`;
 }
 function readDataURL(file) {
   return new Promise((resolve, reject) => {
@@ -410,7 +462,7 @@ function readDataURL(file) {
 }
 async function runAudit(values, projects) {
   if (activeRun) return;
-  activeRun = { values, stage: "Preparing your review", started: Date.now() };
+  activeRun = { values, stage: "Preparing?", started: Date.now() };
   navigate("/analyzing");
   try {
     let project = values.project_id
@@ -425,8 +477,8 @@ async function runAudit(values, projects) {
     }
     activeRun.stage =
       values.engine === "ai"
-        ? "DeepSeek is reviewing your submission"
-        : "Checking your supplied input";
+        ? "Analyzing with DeepSeek?"
+        : "Running basic checks?";
     analysisStatus();
     const body =
       values.engine === "ai"
@@ -480,10 +532,7 @@ async function runAudit(values, projects) {
       box.innerHTML = `<div class="error" role="alert">${esc(error.message)}</div><a data-nav class="btn primary" href="/audit/new?kind=${values.kind}">Back to your submission</a> <a data-nav class="btn" href="/projects">Check history</a>`;
       document.querySelector("#analysis-title").textContent =
         "Let’s try that again.";
-      document.querySelector("#analysis-stage").textContent =
-        "Analysis did not finish";
-      document.querySelector(".steps .active")?.classList.remove("active");
-      cleanup();
+      document.querySelector("#analysis-stage").hidden = true;
     } else toast(error.message);
   }
 }
@@ -499,9 +548,8 @@ function analysisPage() {
     return;
   }
   shell(
-    `<section class="page analysis"><span class="eyebrow">A closer look</span><h1 id="analysis-title">Checking your ${activeRun.values.kind === "code" ? "code" : "design"}…</h1><div class="analysis-body"><canvas class="mesh" aria-hidden="true"></canvas><ul class="steps"><li class="done"><span class="step-dot"></span>Submission ready</li><li class="active"><span class="step-dot"></span><span id="analysis-stage" role="status">${esc(activeRun.stage)}</span></li><li><span class="step-dot"></span>Save findings & report</li><li><span class="step-dot"></span>Ready for your next step</li></ul></div><p class="subtext">${activeRun.values.engine === "ai" ? "AI reviews can take up to 90 seconds. Keep this page open while we prepare your report." : "Running focused checks and saving your findings."}</p><span class="analysis-label">${icon(activeRun.values.kind === "code" ? "code" : "image")}${esc(activeRun.values.input_label || activeRun.values.project_name || "Your submission")}</span><div id="analysis-error"></div></section>`,
+    `<section class="page analysis"><h1 id="analysis-title">Review in progress</h1><p id="analysis-stage" class="subtext" role="status">${esc(activeRun.stage)}</p><div id="analysis-error"></div></section>`,
   );
-  mountMesh(true);
 }
 async function projectsPage(version) {
   loading();
@@ -513,7 +561,7 @@ async function projectsPage(version) {
   );
   if (version !== routeVersion) return;
   shell(
-    `<section class="page"><div class="page-title-row"><div><span class="eyebrow">Your workspace</span><h1>Room to improve.</h1><p>${page.total} project${page.total !== 1 ? "s" : ""} · Code and design, in one place.</p></div><button class="btn primary" id="create-project">${icon("plus")} New project</button></div><form id="search-form" class="search-row"><input aria-label="Search projects" name="search" value="${esc(search)}" placeholder="Find a project…"><button class="btn" type="submit">Search</button></form>${page.items.length ? `<div class="project-grid">${page.items.map((p) => `<a data-nav href="/projects/${p.id}" class="project-card">${icon("folder")}<h2>${esc(p.name)}</h2><p>${esc(p.description || "A fresh perspective starts here.")}</p><div class="card-bottom"><small>${esc(new Date(p.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}</small>${icon("chevron")}</div></a>`).join("")}</div>` : empty(search ? "No matching projects." : "Your next build starts here.", search ? "Try another search or create a new project." : "Create your first project and give your code or design a second look.")}<div class="pagination">${offset ? `<a class="btn small" data-nav href="/projects?offset=${Math.max(0, offset - 12)}&search=${encodeURIComponent(search)}">Previous</a>` : ""}${offset + 12 < page.total ? `<a class="btn small" data-nav href="/projects?offset=${offset + 12}&search=${encodeURIComponent(search)}">Next</a>` : ""}</div></section>`,
+    `<section class="page"><div class="page-title-row"><div><span class="eyebrow">Your workspace</span><h1>Room to improve.</h1><p>${page.total} project${page.total !== 1 ? "s" : ""} · Code and design, in one place.</p></div><button class="btn primary" id="create-project">${icon("plus")} New project</button></div><form id="search-form" class="search-row"><input aria-label="Search projects" name="search" value="${esc(search)}" placeholder="Find a project…"><button class="btn" type="submit">Search</button></form>${page.items.length ? `<div class="project-grid">${page.items.map((p) => `<a data-nav href="/projects/${p.id}" class="project-card">${icon("folder")}<h2>${esc(p.name)}</h2><p>${esc(p.description)}</p><div class="card-bottom"><small>${esc(new Date(p.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}</small>${icon("chevron")}</div></a>`).join("")}</div>` : `<p class="project-empty">${search ? "No projects match your search." : "No projects yet."}</p>`}<div class="pagination">${offset ? `<a class="btn small" data-nav href="/projects?offset=${Math.max(0, offset - 12)}&search=${encodeURIComponent(search)}">Previous</a>` : ""}${offset + 12 < page.total ? `<a class="btn small" data-nav href="/projects?offset=${offset + 12}&search=${encodeURIComponent(search)}">Next</a>` : ""}</div></section>`,
   );
   document.querySelector("#create-project").onclick = () => projectDialog();
   document.querySelector("#search-form").onsubmit = (e) => {
@@ -525,37 +573,60 @@ async function projectsPage(version) {
 }
 async function projectPage(id, version) {
   loading();
-  const [project, audits] = await Promise.all([
+  const [project, audits, reviews] = await Promise.all([
     api(`/api/v1/projects/${id}`),
     allItems(`/api/v1/projects/${id}/audits`),
+    api(`/api/v1/projects/${id}/reviews`),
   ]);
   if (version !== routeVersion) return;
-  audits.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  const reviewTypes = {
+    code: "Code Review",
+    design: "Manual Design Review",
+    website: "Live Website Review",
+    repository: "Repository AutoFix",
+  };
+  const history = [
+    ...audits.map((audit) => ({
+      ...audit, href: `/reports/${audit.id}`, title: audit.input_label,
+      score: audit.initial_score,
+    })),
+    ...reviews.map((review) => ({
+      ...review, href: `/${review.kind === "website" ? "website-reviews" : "reviews"}/${review.id}`,
+      title: review.label,
+    })),
+  ].sort((left, right) => new Date(right.created_at) - new Date(left.created_at));
   shell(
-    `<section class="page"><div class="back-row"><a data-nav href="/projects">${icon("back")} All projects</a></div><div class="page-title-row"><div><span class="eyebrow">Project history</span><h1 class="wrap">${esc(project.name)}</h1><p class="wrap">${esc(project.description || "Every review is another step forward.")}</p></div><div class="header-actions"><button id="edit-project" class="btn">Edit</button><a class="btn primary" data-nav href="/audit/new?project=${id}">${icon("plus")} New audit</a></div></div>${audits.length ? `<div class="section-title"><h2>${audits.length} saved review${audits.length !== 1 ? "s" : ""}</h2><div class="filter-row"><label for="kind-filter" class="muted" style="font-size:.83rem">Show</label><select id="kind-filter"><option value="all">All reviews</option><option value="code">Code quality</option><option value="design">Design quality</option></select></div></div><div id="audit-list" class="audit-list"></div>` : empty("A new perspective awaits.", "Run your first audit to see findings and track improvements.", "Start an audit", `/audit/new?project=${id}`)}<div style="margin-top:35px"><button class="btn text" id="delete-project">Delete project</button></div></section>`,
+    `<section class="page">
+      <div class="back-row"><a data-nav href="/projects">${icon("back")} All projects</a></div>
+      <div class="page-title-row">
+        <div><h1 class="wrap">${esc(project.name)}</h1>${project.description ? `<p class="wrap">${esc(project.description)}</p>` : ""}</div>
+        <div class="header-actions"><button id="edit-project" class="btn">Edit</button><a class="btn primary" data-nav href="/audit/new?project=${id}">${icon("plus")} New review</a></div>
+      </div>
+      ${history.length ? `<div class="section-title project-history-heading"><h2>Review history</h2><div class="filter-row"><label for="kind-filter">Review type</label><select id="kind-filter"><option value="all">All reviews</option>${Object.entries(reviewTypes).map(([kind, label]) => `<option value="${kind}">${label}</option>`).join("")}</select></div></div><div id="audit-list" class="audit-list"></div>` : '<p class="project-empty">No reviews yet.</p>'}
+      <div class="project-actions"><button class="btn text" id="delete-project">Delete project</button></div>
+    </section>`,
   );
-  function list(kind = "all") {
-    document.querySelector("#audit-list").innerHTML =
-      audits
-        .filter((a) => kind === "all" || a.kind === kind)
-        .map(
-          (a) =>
-            `<a data-nav href="/reports/${a.id}" class="audit-row"><span class="audit-score">${a.initial_score}</span><div class="audit-info"><h3>${esc(a.input_label || (a.kind === "code" ? "Code review" : "Design review"))}</h3><p>${esc(date(a.created_at))} · ${a.kind === "code" ? "Code quality" : "Design quality"} · Initial score</p></div><span class="pill">${a.analyzer === "deepseek" ? "DeepSeek AI" : "Basic check"}</span>${icon("chevron")}</a>`,
-        )
-        .join("") ||
-      '<p class="muted" style="padding:25px">No reviews of this type yet.</p>';
-  }
-  if (audits.length) {
-    list();
-    document.querySelector("#kind-filter").onchange = (e) =>
-      list(e.target.value);
+  const filter = document.querySelector("#kind-filter");
+  if (filter) {
+    const list = document.querySelector("#audit-list");
+    const showHistory = () => {
+      list.innerHTML = history
+        .filter((review) => filter.value === "all" || review.kind === filter.value)
+        .map((review) => `<a data-nav href="${esc(review.href)}" class="audit-row">
+          ${review.score === undefined ? "" : `<span class="audit-score" aria-label="Initial score ${review.score} out of 5">${review.score}/5</span>`}
+          <div class="audit-info"><h3 class="wrap">${esc(review.title || reviewTypes[review.kind])}</h3><p>${reviewTypes[review.kind]} ? ${esc(date(review.created_at))}</p></div>
+          ${icon("chevron")}
+        </a>`).join("") || '<p class="project-empty">No reviews of this type.</p>';
+    };
+    filter.onchange = showHistory;
+    showHistory();
   }
   document.querySelector("#edit-project").onclick = () =>
     projectDialog(project);
   document.querySelector("#delete-project").onclick = () =>
     dialog({
       title: "Delete this project?",
-      description: `“${project.name}” and all its audits and findings will be permanently removed.`,
+      description: `“${project.name}” and its saved reviews will be permanently removed.`,
       fields: "",
       label: "Delete project",
       danger: true,
@@ -591,9 +662,9 @@ function dialog({
     }
   };
 }
-function projectDialog(project = null) {
+function projectDialog(project = null, onSaved = (p) => navigate(`/projects/${p.id}`)) {
   dialog({
-    title: project ? "A better description." : "Make room for your project.",
+    title: project ? "Edit project" : "Create a project",
     fields: `<div class="field"><label for="name">Project name</label><input id="name" name="name" maxlength="100" value="${esc(project?.name || "")}" required></div><div class="field"><label for="description">Description <span class="muted">Optional</span></label><textarea id="description" name="description" maxlength="2000">${esc(project?.description || "")}</textarea></div>`,
     label: project ? "Save changes" : "Create project",
     submit: async (body) => {
@@ -604,7 +675,7 @@ function projectDialog(project = null) {
         { method: project ? "PATCH" : "POST", body },
       );
       toast(project ? "Project updated." : "Project created.");
-      navigate(`/projects/${p.id}`);
+      onSaved(p);
     },
   });
 }
@@ -624,16 +695,16 @@ async function reportPage(id, version) {
       sort[a.severity] - sort[b.severity],
   );
   shell(
-    `<div class="report-layout"><aside class="sidebar" aria-label="Report navigation"><button class="side-item active" id="overview-tab">${icon("overview")} Overview</button><button class="side-item" id="issues-tab">${icon("issue")} Findings <small>${findings.length}</small></button><a data-nav href="/projects/${project.id}" class="side-item">${icon("folder")} Project history</a><a data-nav href="/audit/new?project=${project.id}" class="side-item side-bottom">${icon("plus")} New audit</a></aside><section class="report-content"><div class="report-header"><div><h1>${esc(project.name)} <span class="muted">/</span> ${esc(audit.input_label || (audit.kind === "code" ? "Code review" : "Design review"))}</h1><div class="report-meta"><span>${esc(date(audit.created_at))}</span><span>${audit.kind === "code" ? "Code quality" : "Design quality"}</span><span>${audit.analyzer === "deepseek" ? "DeepSeek AI" : "Rule-based check"}</span></div></div><div class="header-actions"><button id="copy-link" class="btn square small" aria-label="Copy private report link" title="Copy private link">${icon("link")}</button><button id="export" class="btn square small" aria-label="Download report" title="Download JSON report">${icon("download")}</button></div></div><div id="overview"><div class="report-summary"><div class="score-panel"><div class="score-ring" style="--score:${report.current_score}"><svg viewBox="0 0 225 225" aria-hidden="true"><circle class="track" cx="112.5" cy="112.5" r="100"/><circle class="value" cx="112.5" cy="112.5" r="100"/></svg><div class="score-number">${report.current_score}<small>/ 100</small></div></div><p class="score-caption">Current score · initially ${report.initial_score}</p></div><div class="metrics">${Object.entries(
+    `<div class="report-layout"><aside class="sidebar" aria-label="Report navigation"><button class="side-item active" id="overview-tab">${icon("overview")} Overview</button><button class="side-item" id="issues-tab">${icon("issue")} Findings <small>${findings.length}</small></button><a data-nav href="/projects/${project.id}" class="side-item">${icon("folder")} Project history</a><a data-nav href="/audit/new?project=${project.id}" class="side-item side-bottom">${icon("plus")} New audit</a></aside><section class="report-content"><div class="report-header"><div><h1>${esc(project.name)} <span class="muted">/</span> ${esc(audit.input_label || (audit.kind === "code" ? "Code review" : "Design review"))}</h1><div class="report-meta"><span>${esc(date(audit.created_at))}</span><span>${audit.kind === "code" ? "Code quality" : "Design quality"}</span><span>${audit.analyzer === "deepseek" ? "DeepSeek AI" : "Rule-based check"}</span></div></div><div class="header-actions"><button id="copy-link" class="btn square small" aria-label="Copy private report link" title="Copy private link">${icon("link")}</button><button id="export" class="btn square small" aria-label="Download report" title="Download JSON report">${icon("download")}</button></div></div><div id="overview"><div class="report-summary"><div class="score-panel"><div class="score-ring" style="--score:${report.current_score}"><svg viewBox="0 0 225 225" aria-hidden="true"><circle class="track" cx="112.5" cy="112.5" r="100"/><circle class="value" cx="112.5" cy="112.5" r="100"/></svg><div class="score-number">${report.current_score}<small>/ 5</small></div></div><p class="score-caption">Current score · initially ${report.initial_score}</p></div><div class="metrics">${Object.entries(
       report.category_scores,
     )
       .map(
         ([key, value]) =>
-          `<div class="metric">${icon(categoryIcon[key])}<span class="metric-label">${labels[key] || esc(key)}</span><strong>${value}</strong><span class="meter" aria-hidden="true"><span style="--width:${value}%;--bar:${value >= 80 ? "#a3d9b1" : value >= 50 ? "#dcc382" : "#e49b98"}"></span></span></div>`,
+          `<div class="metric">${icon(categoryIcon[key])}<span class="metric-label">${labels[key] || esc(key)}</span><strong>${value}/5</strong><span class="meter" aria-hidden="true"><span style="--width:${value * 20}%;--bar:${value >= 4 ? "#a3d9b1" : value >= 2.5 ? "#dcc382" : "#e49b98"}"></span></span></div>`,
       )
       .join(
         "",
-      )}</div></div><div class="summary-box"><h3>${icon(audit.analyzer === "deepseek" ? "spark" : "shield")}${audit.analyzer === "deepseek" ? "A closer look" : "Review summary"}</h3><p>${esc(audit.summary || "Review the findings below and use the recommendations to guide your next iteration.")}</p></div></div><section id="findings-section"><div class="section-title"><h2>Findings <span class="muted">· ${report.open_count} open / ${report.resolved_count} resolved</span></h2><div class="filter-row"><select id="status-filter" aria-label="Filter findings by status"><option value="all">All statuses</option><option value="open">Open</option><option value="resolved">Resolved</option></select><select id="severity-filter" aria-label="Filter findings by severity"><option value="all">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div></div><div id="findings-list"></div></section><p class="method-note">Scores start at 100 and deduct 5 / 10 / 20 / 30 points for open low / medium / high / critical findings. Category scores apply the same rule within each category. A score of 100 means no open findings were recorded, not a guarantee of quality. Resolving a finding records your assessment; run a new audit to verify the fix.${audit.analyzer === "deepseek" ? `<br>AI-assisted observations · ${esc(audit.model)} · based only on the submitted material.` : ""}</p></section></div>`,
+      )}</div></div><div class="summary-box" ${!audit.summary ? "hidden" : ""}><h3>${icon(audit.analyzer === "deepseek" ? "spark" : "shield")}Summary</h3><p>${esc(audit.summary || "")}</p></div></div><section id="findings-section"><div class="section-title"><h2>Findings <span class="muted">· ${report.open_count} open / ${report.resolved_count} resolved</span></h2><div class="filter-row"><select id="status-filter" aria-label="Filter findings by status"><option value="all">All statuses</option><option value="open">Open</option><option value="resolved">Resolved</option></select><select id="severity-filter" aria-label="Filter findings by severity"><option value="all">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div></div><div id="findings-list"></div></section><details class="method-note"><summary>How scoring works</summary><p>Start at 5. Low, medium, high and critical findings deduct 0.25, 0.5, 1 and 1.5. A 5 means no open findings in the reviewed material. Run a new review to verify fixes.${audit.analyzer === "deepseek" ? `<br>AI-assisted observations · ${esc(audit.model)} · based only on the submitted material.` : ""}</p></section></div>`,
     "report",
   );
   function drawFindings() {
@@ -741,6 +812,7 @@ document.addEventListener("click", (e) => {
     if (activeRun)
       return toast("Wait for your analysis to finish before signing out.");
     clearSession();
+    forgetRepository();
     draft = null;
     toast("Signed out.");
     navigate("/login");
