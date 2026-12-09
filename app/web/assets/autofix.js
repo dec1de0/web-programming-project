@@ -14,7 +14,7 @@ const alert = '<p class="error" role="alert"></p>';
 const post = (path, body) => api(path, { method: "POST", body });
 const selected = (form, name) => new FormData(form).getAll(name);
 
-function submit(form, work) {
+function submit(form, work, progressMessage) {
   form.onsubmit = async (event) => {
     event.preventDefault();
     const control = event.submitter;
@@ -25,12 +25,24 @@ function submit(form, work) {
     form.setAttribute("aria-busy", "true");
     error.textContent = "";
     control.textContent = control.dataset.pending || "Please wait…";
+    let progress;
+    if (progressMessage) {
+      progress = document.createElement("p");
+      progress.className = "review-progress";
+      progress.setAttribute("role", "status");
+      const dot = document.createElement("span");
+      dot.className = "step-dot";
+      dot.setAttribute("aria-hidden", "true");
+      form.after(progress);
+      progress.append(dot, progressMessage);
+    }
     try {
       await work();
     } catch (problem) {
       error.textContent = problem.message;
       error.scrollIntoView({ block: "nearest" });
     } finally {
+      progress?.remove();
       form.querySelectorAll("button").forEach((button) => { button.disabled = false; });
       control.textContent = label;
       form.removeAttribute("aria-busy");
@@ -156,7 +168,7 @@ export function repositoryForm(root, projects, params, { esc, navigate, createPr
         ...(websiteId ? { website_review_id: websiteId, confirm_website_repository: analysis.elements.confirm.checked } : {}),
       });
       if (root.isConnected) navigate(`/reviews/${result.id}`);
-    });
+    }, "Checking the selected source files…");
     output.querySelector("h2").scrollIntoView({ block: "nearest" });
   });
 }
@@ -266,7 +278,7 @@ export function websiteForm(root, projects, params, { esc, navigate, createProje
       urls: selected(form, "url").map((url) => url.trim()).filter(Boolean), share_capture: form.elements.share.checked,
     });
     if (root.isConnected) navigate(`/website-reviews/${result.id}`);
-  });
+  }, "Checking your website…");
 }
 
 export function websiteReport(root, review, { esc }) {

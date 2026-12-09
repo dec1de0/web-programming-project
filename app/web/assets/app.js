@@ -1,3 +1,4 @@
+import { startMesh } from "./mesh.js";
 import { api, allItems, session, setSession, clearSession } from "./api.js";
 import { forgetRepository, repositoryForm, repositoryReport, websiteForm, websiteReport } from "./autofix.js";
 const app = document.querySelector("#app"),
@@ -61,7 +62,8 @@ const categoryIcon = {
   usability: "person",
   accessibility: "person",
 };
-let routeVersion = 0,
+let stopMesh = () => {},
+  routeVersion = 0,
   activeRun = null,
   draft = null,
   toastTimer;
@@ -86,14 +88,14 @@ function navigate(path, replace = false) {
 }
 function header() {
   const me = session()?.user;
-  const path = currentRoute();
-  return `<header class="header"><a class="brand" data-nav href="/" aria-label="BitRate home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>BitRate</a><nav class="nav" aria-label="Main navigation">${me ? `<a data-nav href="/projects" ${path.startsWith("/projects") ? 'aria-current="page"' : ""}>Projects</a><a data-nav href="/audit/new" class="btn small" aria-label="New review">${icon("plus")} New review</a><span class="avatar" title="${esc(me.username)}">${esc(me.username[0].toUpperCase())}</span><button class="btn square small" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button>` : `<a data-nav href="/login" ${path === "/login" ? 'aria-current="page"' : ""}>Log in</a><a data-nav href="/register" class="btn small">${path === "/" ? "Sign up" : "Get started"}</a>`}</nav></header>`;
+  return `<header class="header"><a class="brand" data-nav href="/" aria-label="BitRate home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>BITRATE</a><nav class="nav" aria-label="Main navigation">${me ? `<a data-nav href="/projects">Projects</a><a data-nav href="/audit/new" class="btn small">${icon("plus")} New audit</a><span class="avatar" title="${esc(me.username)}">${esc(me.username[0].toUpperCase())}</span><button class="btn square small" data-action="logout" aria-label="Sign out" title="Sign out">${icon("logout")}</button>` : `<a href="/#about" class="landing-nav">About</a><a href="/#features" class="landing-nav">Features</a><a data-nav href="/login">Log in</a><a data-nav href="/register" class="btn small">Get started</a>`}</nav></header>`;
 }
 function footer() {
-  return `<footer class="footer"><span>© ${new Date().getFullYear()} BitRate</span><a href="/docs" target="_blank" rel="noopener">API documentation ↗</a></footer>`;
+  return `<footer class="footer"><span>© ${new Date().getFullYear()} BitRate</span><span>Thoughtful reviews. Better products.</span><a href="/docs" target="_blank" rel="noopener">API documentation</a></footer>`;
 }
 function shell(content, classes = "") {
-  document.querySelector('meta[name="theme-color"]').content = classes === "home-shell" ? "#f7f7f3" : "#0b0c0d";
+  stopMesh();
+  stopMesh = () => {};
   app.innerHTML = `<div class="shell ${classes}">${header()}<main id="main" tabindex="-1">${content}</main>${footer()}</div>`;
 }
 function loading(message = "Loading your workspace…") {
@@ -112,6 +114,10 @@ function showError(form, error) {
     el.textContent = error.message || error;
     el.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
+}
+function mountMesh(animated = false) {
+  const c = document.querySelector("canvas.mesh");
+  if (c) stopMesh = startMesh(c, animated);
 }
 function busy(form, flag) {
   form.querySelectorAll("button[type=submit]").forEach((b) => {
@@ -176,27 +182,19 @@ async function render() {
   }
 }
 function home() {
-  const methods = [
-    ...workflows,
-    { action: "Review a screenshot", hint: "Upload an image or check a UI element", icon: "image", href: "/audit/new?kind=design" },
-  ];
   shell(
-    `<section class="launch" aria-labelledby="home-title">
-      <h1 id="home-title">Start a review</h1>
-      <nav class="workflow-list" aria-label="Choose what to review">
-        ${methods.map((method) => `<a class="workflow-row" data-nav href="${method.href}">${icon(method.icon)}<span><strong>${method.action}</strong><small>${method.hint}</small></span>${icon("chevron")}</a>`).join("")}
-      </nav>
-    </section>`,
-    "home-shell",
+    `<section class="hero"><canvas class="mesh hero-mesh" aria-hidden="true"></canvas><div class="hero-copy"><span class="pill">${icon("spark")} A second set of eyes</span><h1>Your work,<br><em>only sharper.</em></h1><p class="subtext">A clearer view of your code and design.<br>Know what to fix. Know what to build next.</p><a class="btn primary" data-nav href="/audit/new">Start analyzing ${icon("arrow")}</a></div><div class="hero-caption"><span>${icon("shield")} Built for the way you build</span><span>Code & design, independently reviewed</span></div></section><section id="features" class="feature-section"><div><p class="eyebrow">Clarity before you ship</p><h2 style="margin-top:16px">Two perspectives.<br>One better product.</h2></div><article>${icon("code")}<h3>Look beneath the surface.</h3><p>Review your source for security risks, readability and maintainability. Turn observations into concrete next steps.</p></article><article>${icon("image")}<h3>Make every interaction count.</h3><p>Get a fresh perspective on visual hierarchy, usability and accessibility from a screenshot or your HTML and CSS.</p></article></section><section id="about" class="about-section"><span class="eyebrow">Meet BitRate</span><h2 style="margin-top:16px">Build fast. Review thoughtfully.</h2><p>BitRate brings code and design reviews into one focused workspace. Keep a history of your audits, work through actionable findings and see your progress. Choose an AI review with DeepSeek or start with focused, rule-based checks.</p><p>Reviews cover the material you submit. They are a starting point for human judgement, not a guarantee that a product is secure or accessible.</p></section>`,
   );
+  mountMesh();
 }
 function authPage(register) {
   if (session()) return navigate("/projects", true);
   const nextReview = sessionStorage.getItem("bitrate.next") || "";
   const destination = workflows.find((flow) => nextReview === flow.href || nextReview.startsWith(flow.href + "&"));
   shell(
-    `<section class="auth-layout"><form id="auth-form" class="auth-form"><h1>${register ? "Create an account" : "Log in"}</h1>${destination ? `<p class="intro">Continue to ${destination.title}</p>` : ""}<div class="field"><label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="3" maxlength="50" pattern="[a-zA-Z0-9_.-]+" placeholder="Your username" required>${register ? "<small>3–50 letters, numbers, dots, hyphens or underscores.</small>" : ""}</div><div class="field"><label for="password">Password</label><div class="password-wrap"><input id="password" name="password" type="password" autocomplete="${register ? "new-password" : "current-password"}" minlength="8" maxlength="128" placeholder="At least 8 characters" required><button type="button" id="show-password" class="inline-btn" aria-controls="password" aria-pressed="false">Show</button></div></div><div class="error" role="alert"></div><button type="submit" class="btn primary" data-label="${register ? "Create account" : "Log in"}">${register ? "Create account" : "Log in"}</button><p class="auth-switch">${register ? '<a data-nav href="/login">Log in</a>' : '<a data-nav href="/register">Create an account</a>'}</p></form></section>`,
+    `<section class="auth-layout"><div class="auth-art"><span class="pill">${icon("spark")} Your next iteration</span><h2>A little clarity.<br>A better build.</h2><p>Your projects, your reviews, your next breakthrough.</p><canvas class="mesh" aria-hidden="true"></canvas></div><form id="auth-form" class="auth-form"><h1>${register ? "Create an account" : "Log in"}</h1>${destination ? `<p class="intro">Continue to ${destination.title}</p>` : ""}<div class="field"><label for="username">Username</label><input id="username" name="username" autocomplete="username" minlength="3" maxlength="50" pattern="[a-zA-Z0-9_.-]+" placeholder="Your username" required>${register ? "<small>3–50 letters, numbers, dots, hyphens or underscores.</small>" : ""}</div><div class="field"><label for="password">Password</label><div class="password-wrap"><input id="password" name="password" type="password" autocomplete="${register ? "new-password" : "current-password"}" minlength="8" maxlength="128" placeholder="At least 8 characters" required><button type="button" id="show-password" class="inline-btn" aria-controls="password" aria-pressed="false">Show</button></div></div><div class="error" role="alert"></div><button type="submit" class="btn primary" data-label="${register ? "Create account" : "Log in"}">${register ? "Create account" : "Log in"}</button><p class="auth-switch">${register ? '<a data-nav href="/login">Log in</a>' : '<a data-nav href="/register">Create an account</a>'}</p></form></section>`,
   );
+  mountMesh();
   document.querySelector("#show-password").onclick = (e) => {
     const input = document.querySelector("#password");
     input.type = input.type === "password" ? "text" : "password";
@@ -257,6 +255,24 @@ async function newAudit(version) {
   const project = params.get("project");
   const projectQuery = project ? "&project=" + encodeURIComponent(project) : "";
   const current = workflows.find((flow) => flow.key === params.get("workflow"))?.key || (chosen === "design" ? "design" : "code");
+  if (!chosen && !params.has("workflow")) {
+    const modes = [
+      { ...workflows[0], title: "Code Quality", description: "Review pasted code or upload a source file." },
+      { key: "design", icon: "image", title: "Design Quality", description: "Review a screenshot, HTML/CSS or a UI element.", href: "/audit/new?kind=design" },
+      { ...workflows[1], description: "Review a public page on desktop and mobile." },
+      { ...workflows[2], description: "Review selected files and approve fixes in GitHub." },
+    ];
+    shell(`<section class="page">
+      <div class="back-row"><a data-nav href="${project ? "/projects/" + encodeURIComponent(project) : "/projects"}">${icon("back")} ${project ? "Project history" : "Your projects"}</a></div>
+      <div class="page-heading"><h1>What do you want<br>to check?</h1></div>
+      <div class="modes">${modes.map((mode) => `<a class="mode ${mode.key}" data-nav href="${mode.href}${projectQuery}">
+        <span class="mode-icon">${icon(mode.icon)}</span>
+        <h2>${mode.title}</h2><p>${mode.description}</p>
+        <span class="mode-go">${icon("arrow")}</span>
+      </a>`).join("")}</div>
+    </section>`);
+    return;
+  }
   shell(
     `<section class="page review-start">
       ${project ? `<div class="back-row"><a data-nav href="/projects/${encodeURIComponent(project)}">${icon("back")} Project history</a></div>` : ""}
@@ -462,7 +478,7 @@ function readDataURL(file) {
 }
 async function runAudit(values, projects) {
   if (activeRun) return;
-  activeRun = { values, stage: "Preparing?", started: Date.now() };
+  activeRun = { values, stage: "Preparing submission…", started: Date.now() };
   navigate("/analyzing");
   try {
     let project = values.project_id
@@ -477,8 +493,8 @@ async function runAudit(values, projects) {
     }
     activeRun.stage =
       values.engine === "ai"
-        ? "Analyzing with DeepSeek?"
-        : "Running basic checks?";
+        ? "Analyzing with DeepSeek…"
+        : "Running basic checks…";
     analysisStatus();
     const body =
       values.engine === "ai"
@@ -532,7 +548,8 @@ async function runAudit(values, projects) {
       box.innerHTML = `<div class="error" role="alert">${esc(error.message)}</div><a data-nav class="btn primary" href="/audit/new?kind=${values.kind}">Back to your submission</a> <a data-nav class="btn" href="/projects">Check history</a>`;
       document.querySelector("#analysis-title").textContent =
         "Let’s try that again.";
-      document.querySelector("#analysis-stage").hidden = true;
+      stopMesh();
+      document.querySelector(".analysis-body").hidden = true;
     } else toast(error.message);
   }
 }
@@ -548,8 +565,16 @@ function analysisPage() {
     return;
   }
   shell(
-    `<section class="page analysis"><h1 id="analysis-title">Review in progress</h1><p id="analysis-stage" class="subtext" role="status">${esc(activeRun.stage)}</p><div id="analysis-error"></div></section>`,
+    `<section class="page analysis">
+      <h1 id="analysis-title">Checking your ${activeRun.values.kind === "code" ? "code" : "design"}…</h1>
+      <div class="analysis-body">
+        <canvas class="mesh" aria-hidden="true"></canvas>
+        <p class="analysis-progress" role="status"><span class="step-dot" aria-hidden="true"></span><span id="analysis-stage">${esc(activeRun.stage)}</span></p>
+      </div>
+      <div id="analysis-error"></div>
+    </section>`,
   );
+  mountMesh(true);
 }
 async function projectsPage(version) {
   loading();

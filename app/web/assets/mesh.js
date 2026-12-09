@@ -1,6 +1,7 @@
 // A lightweight generative wire surface; it is decorative, never analysis telemetry.
 export function startMesh(canvas, animated = false) {
   const ctx = canvas.getContext("2d");
+  if (!ctx) return () => {};
   let frame = 0,
     stopped = false;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
